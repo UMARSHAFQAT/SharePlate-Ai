@@ -315,6 +315,12 @@ The current build stores demo data in the browser (`localStorage`). You can rese
 
 ---
 
+## 📄 License
+
+Released under the [GNU General Public License v3.0](LICENSE).
+
+---
+
 ## 🙏 Credits
 
 Food photography from [Unsplash](https://unsplash.com) (free under the Unsplash License). Photographers are listed in [`public/food/CREDITS.md`](public/food/CREDITS.md).
