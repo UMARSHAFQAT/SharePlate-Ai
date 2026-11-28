@@ -221,7 +221,7 @@ export function QuantityStepper({
   const clamp = (v: number) => Math.max(min, Math.min(max, Math.round(v) || min));
   const h = size === "lg" ? "h-11" : "h-9";
   return (
-    <div className={cn("inline-flex items-center rounded-lg border border-line-strong bg-white shadow-soft", h)}>
+    <div className={cn("inline-flex items-center rounded-lg border border-line-strong bg-white text-ink shadow-soft", h)}>
       <button
         type="button"
         onClick={() => onChange(clamp(value - 1))}
@@ -239,7 +239,7 @@ export function QuantityStepper({
         min={min}
         max={max}
         onChange={(e) => onChange(clamp(Number(e.target.value)))}
-        className={cn("h-full w-14 border-x border-line text-center font-semibold tabular [appearance:textfield] focus:outline-none focus:ring-2 focus:ring-inset focus:ring-emerald/30 [&::-webkit-inner-spin-button]:appearance-none", size === "lg" && "text-lg")}
+        className={cn("h-full w-14 border-x border-line bg-white text-center font-semibold text-ink tabular [appearance:textfield] focus:outline-none focus:ring-2 focus:ring-inset focus:ring-emerald/30 [&::-webkit-inner-spin-button]:appearance-none", size === "lg" && "text-lg")}
       />
       <button
         type="button"
