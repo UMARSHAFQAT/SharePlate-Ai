@@ -259,8 +259,8 @@ public/food/             Food photography (see CREDITS.md)
 **Requirements:** Node.js 20+ and npm.
 
 ```bash
-git clone https://github.com/<your-username>/shareplate-ai.git
-cd shareplate-ai
+git clone https://github.com/UMARSHAFQAT/SharePlate-Ai.git
+cd SharePlate-Ai
 npm install
 npm run dev
 ```
