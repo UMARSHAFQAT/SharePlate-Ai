@@ -1,0 +1,328 @@
+<div align="center">
+
+# 🍽️ SharePlate AI
+
+### Good food deserves a second life.
+
+**Sell it. Donate it. Split it.** One surplus batch, three choices, zero waste.
+
+![Next.js](https://img.shields.io/badge/Next.js-16-black?logo=nextdotjs)
+![React](https://img.shields.io/badge/React-19-149ECA?logo=react&logoColor=white)
+![TypeScript](https://img.shields.io/badge/TypeScript-6-3178C6?logo=typescript&logoColor=white)
+![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-4-38BDF8?logo=tailwindcss&logoColor=white)
+![Supabase](https://img.shields.io/badge/Supabase-planned-3ECF8E?logo=supabase&logoColor=white)
+![Status](https://img.shields.io/badge/status-hackathon_prototype-FF8A1F)
+
+</div>
+
+---
+
+## 📖 Overview
+
+Every day, restaurants, bakeries, cafés and caterers throw away perfectly good food. Donating it takes coordination they rarely have time for, and selling leftovers is usually not an option. Meanwhile, families nearby struggle to afford meals, and NGOs struggle to find food that matches their capacity.
+
+**SharePlate AI** turns that surplus into two kinds of value: **recovered revenue** for businesses and **free meals** for people who need them. For every batch of surplus food, a business chooses:
+
+| | Option | What happens |
+| --- | --- | --- |
+| 🟠 | **Sell** | Portions are offered to customers at a discount (e.g. PKR 1,200 → PKR 550). Customers reserve online and pay at pickup. |
+| 🟢 | **Donate** | Food is given free to verified NGOs and charities, matched by the AI Rescue Coordinator. |
+| 🩷 | **Split** | One batch is divided between both, e.g. **100 portions → 60 for sale + 40 donated**, from a single shared inventory. |
+
+---
+
+## ✨ Features
+
+### 🏪 For food businesses
+- **Sell / Donate / Split listings:** one form with pricing, automatic discount %, split allocation controls, pickup deadlines, a food-safety declaration, photo upload and drafts.
+- **Shared inventory:** sales and donations draw from the same batch, so food is never oversold or promised twice.
+- **Business dashboard:** revenue recovered, surplus listed, sale and donation allocations, customer reservations, NGO acceptances, pending pickups and completed handovers.
+- **Batch tracking:** a full, traceable timeline for every batch.
+
+### 🛍️ For customers
+- **Marketplace:** discounted surplus food with photos, prices, discount %, portions left, pickup deadline and location.
+- **Search, category filters and sorting**, plus a quick detail view.
+- **Reserve portions:** choose a quantity and get a pickup code. Pay at the counter.
+
+### 🤝 For NGOs
+- **NGO portal:** NGOs only see food set aside for charity, never the commercial stock, and never pay for it.
+- **Accept or decline offers**, accept only what they can handle, **confirm pickup** and **confirm the quantity received**.
+- **Verification status** shown on every organization.
+
+### 🧠 AI Rescue Coordinator
+- Recommends the best NGOs for the **donated share** of a batch (e.g. the 40 donated portions, not the whole 100).
+- Scores each NGO on **food compatibility, capacity, distance and urgency**, and **explains every recommendation**.
+- If an NGO declines, it **recommends the next eligible NGO** automatically.
+
+### 📊 Impact & revenue
+- **Commercial:** gross completed sales, platform commission, net proceeds, open reservations (never counted as revenue), and cancelled transactions.
+- **Charitable:** portions allocated, donations accepted, pickups completed, quantity received, and pending or failed collections.
+- **Impact:** meals donated, food rescued (kg), category breakdown and weekly activity charts.
+
+### 🎨 Experience
+- Vibrant, responsive design for phones, tablets and desktops.
+- Smooth motion: an animated hero, scroll reveals, page transitions and hover effects, all respecting **reduced motion**.
+- Accessible: semantic HTML, keyboard navigation, visible focus states and labelled controls.
+
+---
+
+## 🏗️ System architecture
+
+SharePlate AI is designed as three integrated layers: a **Next.js frontend**, a **backend API** on Next.js route handlers with **Supabase** (Postgres, Auth, Storage, Realtime), and an **AI matching service**.
+
+```mermaid
+flowchart LR
+    subgraph Users
+        B[🏪 Business]
+        C[🛍️ Customer]
+        N[🤝 NGO]
+    end
+
+    subgraph Frontend["Frontend · Next.js + React"]
+        UI[Dashboard · Marketplace · NGO portal]
+        SVC[lib/services<br/>typed service layer]
+        INV[lib/inventory<br/>shared-inventory rules]
+    end
+
+    subgraph Backend["Backend · Next.js API routes"]
+        API[/REST route handlers/]
+        TX[Inventory transactions<br/>+ status rules]
+    end
+
+    subgraph Data["Supabase"]
+        DB[(Postgres)]
+        AUTH[Auth + roles]
+        ST[Storage · food photos]
+        RT[Realtime updates]
+    end
+
+    subgraph AI["AI Rescue Coordinator"]
+        SCORE[Scoring engine<br/>category · capacity · distance · urgency]
+        LLM[AI explanations<br/>+ ranking refinement]
+    end
+
+    B & C & N --> UI --> SVC --> API --> TX --> DB
+    API --> AUTH
+    API --> ST
+    DB --> RT --> UI
+    API --> SCORE --> LLM
+    UI -.uses.-> INV
+```
+
+**How the layers connect:** UI components never touch data directly. They only call the typed functions in `lib/services/*`. Each service function maps one-to-one to an API route below, so switching from demo data to the live backend changes only the service implementations, not the UI.
+
+---
+
+## 📦 Shared inventory model
+
+A batch stores its **total**, its **sale allocation** and its **donation allocation**, plus customer **reservations** and NGO **claims**. Every other number is derived, never stored, so every screen always agrees:
+
+```
+saleAvailable     = saleAllocated − reserved − collected
+donationAvailable = donationAllocated − (offered + accepted + picked up + received)
+```
+
+**Example:** a batch of 100 portions is split 60 / 40. A customer reserves 10, leaving **50 for sale**. An NGO accepts 15, leaving **25 to donate**. The original batch and both allocations stay visible throughout.
+
+Every action re-checks inventory before writing, so quantities can never go negative or be double-allocated. On the backend, this runs inside a database transaction.
+
+### Statuses
+
+| Batch status | Meaning |
+| --- | --- |
+| Draft | Saved, not yet visible |
+| Available | Published, nothing reserved or claimed |
+| Partially Reserved | Some portions reserved or claimed |
+| Fully Reserved | Everything reserved or claimed, awaiting handover |
+| Donation Pending | Waiting on an NGO response or collection |
+| Partially Completed | Some portions handed over |
+| Completed | Every allocated portion collected or received |
+| Expired | Passed its safe collection time with nothing handed over |
+| Cancelled | Withdrawn by the business |
+
+**NGO donation flow:** (Offered →) **Accepted → Pickup Confirmed → Received**, or Declined / Released. Accepting is never treated as completion: the NGO confirms the quantity actually received.
+
+**Customer reservation flow:** **Reserved → Collected** (counted as revenue) or **Cancelled** (never charged, so no refunds).
+
+---
+
+## 🗄️ Database design (Supabase / Postgres)
+
+| Table | Key columns |
+| --- | --- |
+| `organizations` | `id`, `name`, `type` (restaurant, bakery, cafe, caterer, grocer, hotel), `address`, `lat`, `lng` |
+| `profiles` | `id` → `auth.users`, `organization_id`, `role` (`business` · `customer` · `ngo` · `admin`), `name`, `phone` |
+| `ngos` | `id`, `name`, `type`, `area`, `lat`, `lng`, `accepted_categories[]`, `daily_capacity_meals`, `cold_storage`, `has_vehicle`, `verification_status`, `verified_at` |
+| `listings` | `id`, `organization_id`, `title`, `category`, `mode` (`sell`·`donate`·`split`), `quantity`, `sale_quantity`, `donation_quantity`, `unit`, `original_price`, `discounted_price`, `pickup_deadline`, `expires_at`, `storage`, `photo_url`, `safety_declared_at`, `draft`, `cancelled_at` |
+| `reservations` | `id`, `listing_id`, `customer_id`, `code`, `quantity`, `unit_price`, `status` (`reserved`·`completed`·`cancelled`) |
+| `donation_claims` | `id`, `listing_id`, `ngo_id`, `quantity`, `status` (`offered`·`accepted`·`picked_up`·`received`·`declined`·`released`), `received_quantity`, `match_score` |
+| `listing_events` | `id`, `listing_id`, `type`, `channel` (`batch`·`sale`·`donation`), `quantity`, `note`, `actor_id`, `created_at` |
+
+**Integrity rules:**
+- A check constraint enforces `sale_quantity + donation_quantity <= quantity`.
+- Reservations and claims are written through Postgres functions (RPC) that lock the listing row, so concurrent requests can't oversell.
+- **Row-level security:** businesses manage their own listings, customers see only sale stock, and NGOs see only donation stock and their own claims.
+
+---
+
+## 🔌 API
+
+Every route mirrors a function in `lib/services`:
+
+| Method & route | Service function | Purpose |
+| --- | --- | --- |
+| `GET /api/listings` | `getDonations()` | List batches (filtered by role) |
+| `GET /api/listings/:id` | `getDonationById(id)` | Batch details |
+| `POST /api/listings` | `createDonation(input)` | Create a Sell / Donate / Split listing or draft |
+| `POST /api/listings/:id/publish` | `publishDraft(id)` | Publish a draft |
+| `POST /api/listings/:id/cancel` | `cancelDonation(id, reason)` | Cancel and release open reservations and claims |
+| `POST /api/listings/:id/reservations` | `reserveSale(id, input)` | Customer reserves sale portions |
+| `PATCH /api/reservations/:id` | `updateReservation(...)` | Mark collected or cancel |
+| `POST /api/listings/:id/claims` | `claimDonation(id, ngoId, qty)` | NGO accepts donation units |
+| `POST /api/listings/:id/offers` | `offerDonation(id, ngoId, qty)` | Business offers units to an NGO |
+| `PATCH /api/claims/:id` | `updateClaimStatus(...)` | Accept, decline, confirm pickup or confirm receipt |
+| `GET /api/ngos` | `getNGOs()` | NGO directory |
+| `GET /api/listings/:id/matches` | `getMatchCandidates(id)` | AI Rescue Coordinator ranking |
+| `POST /api/listings/:id/matches/confirm` | `confirmMatch(...)` | Send the recommended offer |
+
+All handlers validate input with the same **Zod** schemas the frontend uses, and return a common `{ ok: true, data } | { ok: false, error }` shape.
+
+---
+
+## 🧠 How the AI Rescue Coordinator works
+
+1. **Isolate the donation portion:** only the open donation quantity is matched, never the sale stock.
+2. **Score every NGO** from 0 to 100 on four weighted factors:
+
+   | Factor | Standard weight | Urgent weight* | What it checks |
+   | --- | --- | --- | --- |
+   | Food compatibility | 35% | 30% | Accepts this food category; has cold storage if needed |
+   | Capacity | 25% | 20% | How much of the donation portion they can take today |
+   | Distance | 25% | 30% | Straight-line distance (0 points beyond 12 km) |
+   | Urgency fit | 15% | 20% | Can they collect before the safe collection deadline? |
+
+   \*Urgent weights apply when the food expires within 8 hours.
+
+3. **Filter eligibility:** NGOs that don't accept the category, have no capacity, can't arrive in time, or already declined are shown but not recommended.
+4. **Explain:** each recommendation lists its strengths and concerns in plain language.
+5. **Act:** the business sends an offer. If the NGO declines, the coordinator re-ranks and recommends the next eligible NGO.
+
+**AI layer:** the deterministic scoring engine (`lib/matching.ts`) is the transparent, auditable base. An AI model then refines the ranking with context the formula can't see (such as NGO notes, past reliability and food descriptions) and writes the human-readable explanations. The response always includes an `engine` field, so the UI shows exactly what produced each recommendation.
+
+---
+
+## 🧰 Tech stack
+
+| Layer | Technology |
+| --- | --- |
+| Frontend | Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS 4 |
+| UI & motion | Lucide icons, Motion animations, Recharts |
+| Validation | Zod (shared by frontend and backend) |
+| Backend | Next.js route handlers (REST) |
+| Database & auth | Supabase: Postgres, Auth, Storage, Realtime |
+| AI | Weighted scoring engine + AI model for ranking refinement and explanations |
+| Hosting | Vercel (frontend + API) + Supabase |
+
+---
+
+## 📁 Project structure
+
+```
+app/                     Routes (App Router)
+  page.tsx               Landing page
+  signin/                Sign in
+  dashboard/             Business dashboard
+    my-donations/        Food listings (inventory)
+    donations/           NGO portal · new listing · batch details
+    marketplace/         Customer marketplace
+    matching/            AI Rescue Coordinator
+    tracking/            All handovers
+    impact/              Impact & revenue reports
+    ngos/                NGO directory
+    settings/            Profile & preferences
+components/              UI, layout and feature components
+lib/
+  types.ts               Domain types (listing, reservation, claim, NGO, match…)
+  constants.ts           Statuses, transition rules, modes, currency
+  inventory.ts           Shared-inventory calculations and batch status
+  matching.ts            AI Rescue Coordinator scoring engine
+  impact.ts              Revenue, charity and impact metrics
+  validation.ts          Zod schemas
+  services/              Service layer (one function per API route)
+public/food/             Food photography (see CREDITS.md)
+```
+
+---
+
+## 🚀 Getting started
+
+**Requirements:** Node.js 20+ and npm.
+
+```bash
+git clone https://github.com/<your-username>/shareplate-ai.git
+cd shareplate-ai
+npm install
+npm run dev
+```
+
+Open **http://localhost:3000**. The demo runs immediately on realistic sample data, with no database or API keys needed.
+
+| Command | What it does |
+| --- | --- |
+| `npm run dev` | Start the development server |
+| `npm run build` | Production build |
+| `npm start` | Run the production build |
+| `npm run lint` | Lint with ESLint |
+| `npm run typecheck` | Type-check with TypeScript |
+
+### Connecting the backend
+Create a `.env.local` file (never commit it):
+
+```env
+NEXT_PUBLIC_SUPABASE_URL=your-project-url
+NEXT_PUBLIC_SUPABASE_ANON_KEY=your-anon-key
+SUPABASE_SERVICE_ROLE_KEY=your-service-role-key   # server only
+AI_API_KEY=your-ai-provider-key                   # server only
+```
+
+Then point the functions in `lib/services/*` at the API routes. The UI needs no other changes.
+
+---
+
+## 📍 Project status
+
+| Part | Status |
+| --- | --- |
+| Frontend (all pages and flows) | ✅ Complete and fully interactive |
+| Shared inventory and status rules | ✅ Complete (`lib/inventory.ts`) |
+| Matching scoring engine | ✅ Complete (`lib/matching.ts`) |
+| Service layer and API contracts | ✅ Defined (`lib/services`) |
+| Backend API and Supabase database | 🔜 Next phase, designed above |
+| AI model refinement and explanations | 🔜 Next phase |
+| Payments | ❌ Out of scope: customers pay at pickup |
+
+The current build stores demo data in the browser (`localStorage`). You can reset it anytime from **Settings → Reset demo data**.
+
+---
+
+## ⚖️ Honesty notes
+
+- All organizations, people, addresses, prices and figures in the demo are **fictional**.
+- "Verified (demo)" badges are **simulated** and don't represent real-world verification.
+- The 10% platform commission is a **proposed example**, adjustable in Settings.
+- Revenue counts **only collected sales**. Reservations are shown separately.
+- Impact figures combine a fictional baseline with actions taken in the demo.
+
+---
+
+## 🙏 Credits
+
+Food photography from [Unsplash](https://unsplash.com) (free under the Unsplash License). Photographers are listed in [`public/food/CREDITS.md`](public/food/CREDITS.md).
+
+<div align="center">
+
+**Built for a hackathon with 💚 by the SharePlate AI team.**
+
+*Less waste. More meals. Fair value.*
+
+</div>
