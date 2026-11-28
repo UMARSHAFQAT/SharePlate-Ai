@@ -282,6 +282,21 @@ export interface MatchCandidate {
   eligible: boolean;
   factors: MatchFactor[];
   explanation: MatchExplanation;
+  /** Present when the AI model reviewed this candidate. */
+  ai?: { rationale: string; formulaRank: number };
+}
+
+export type MatchEngine = "local-demo-scoring" | "ai-refined";
+
+/** What the AI layer added on top of the deterministic score. */
+export interface MatchAiReview {
+  model: string;
+  /** One-paragraph recommendation for the business, in plain language. */
+  headline: string;
+  /** Practical handover advice (packaging, timing, cold chain…). */
+  pickupTips: string[];
+  /** True when the AI changed the order suggested by the formula. */
+  reordered: boolean;
 }
 
 export interface MatchResult {
@@ -290,7 +305,10 @@ export interface MatchResult {
   quantity: number;
   candidates: MatchCandidate[];
   computedAt: string;
-  engine: "local-demo-scoring";
+  engine: MatchEngine;
+  ai?: MatchAiReview;
+  /** Why the AI layer was skipped (no key, timeout…), when it was. */
+  aiFallbackReason?: string;
 }
 
 /* ------------------------------------------------------------------ */

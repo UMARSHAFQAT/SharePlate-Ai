@@ -183,6 +183,7 @@ Every route mirrors a function in `lib/services`:
 | `PATCH /api/claims/:id` | `updateClaimStatus(...)` | Accept, decline, confirm pickup or confirm receipt |
 | `GET /api/ngos` | `getNGOs()` | NGO directory |
 | `GET /api/listings/:id/matches` | `getMatchCandidates(id)` | AI Rescue Coordinator ranking |
+| `POST /api/ai/matches` | (inside `getMatchCandidates`) | Gemini review: refined order, rationale, pickup tips |
 | `POST /api/listings/:id/matches/confirm` | `confirmMatch(...)` | Send the recommended offer |
 
 All handlers validate input with the same **Zod** schemas the frontend uses, and return a common `{ ok: true, data } | { ok: false, error }` shape.
@@ -207,7 +208,14 @@ All handlers validate input with the same **Zod** schemas the frontend uses, and
 4. **Explain:** each recommendation lists its strengths and concerns in plain language.
 5. **Act:** the business sends an offer. If the NGO declines, the coordinator re-ranks and recommends the next eligible NGO.
 
-**AI layer:** the deterministic scoring engine (`lib/matching.ts`) is the transparent, auditable base. An AI model then refines the ranking with context the formula can't see (such as NGO notes, past reliability and food descriptions) and writes the human-readable explanations. The response always includes an `engine` field, so the UI shows exactly what produced each recommendation.
+### 🤖 AI layer (Google Gemini)
+
+The deterministic scoring engine (`lib/matching.ts`) is the transparent, auditable base. On top of it, **Gemini** reviews the shortlist (`POST /api/ai/matches` → `lib/server/ai-coordinator.ts`):
+
+- **Refines the order** of eligible NGOs using context the formula can't see: who each NGO serves (children, seniors, shelter residents) versus the food, tight deadlines where a faster ETA beats a few score points, avoiding splitting a portion.
+- **Explains every recommendation** in one plain-language sentence citing distance, ETA and capacity, plus a headline for the business and 2–3 **food-safety pickup tips** for that specific batch.
+- **Guardrails:** the AI may only re-order *eligible* NGOs. It never changes scores, eligibility or quantities, unknown NGO ids are dropped, and output is forced into a JSON schema. Only non-personal data is sent (no contact details).
+- **Never blocks the workflow:** with no `GEMINI_API_KEY`, a timeout or an API error, the formula ranking is shown with a note explaining why. The result's `engine` field (`ai-refined` or `local-demo-scoring`) tells the UI exactly what produced each recommendation, and the UI marks NGOs the AI moved up ("AI moved up from #3").
 
 ---
 
@@ -220,7 +228,7 @@ All handlers validate input with the same **Zod** schemas the frontend uses, and
 | Validation | Zod (shared by frontend and backend) |
 | Backend | Next.js route handlers (REST) |
 | Database & auth | Supabase: Postgres, Auth, Storage, Realtime |
-| AI | Weighted scoring engine + AI model for ranking refinement and explanations |
+| AI | Weighted scoring engine + Google Gemini for ranking refinement and explanations |
 | Hosting | Vercel (frontend + API) + Supabase |
 
 ---
@@ -246,6 +254,8 @@ lib/
   constants.ts           Statuses, transition rules, modes, currency
   inventory.ts           Shared-inventory calculations and batch status
   matching.ts            AI Rescue Coordinator scoring engine
+  ai-review.ts           AI request contract + guarded merge of the AI ranking
+  server/ai-coordinator.ts  Gemini call (server only)
   impact.ts              Revenue, charity and impact metrics
   validation.ts          Zod schemas
   services/              Service layer (one function per API route)
@@ -275,17 +285,18 @@ Open **http://localhost:3000**. The demo runs immediately on realistic sample da
 | `npm run lint` | Lint with ESLint |
 | `npm run typecheck` | Type-check with TypeScript |
 
-### Connecting the backend
-Create a `.env.local` file (never commit it):
+### Connecting Supabase and the AI
+Copy `.env.example` to `.env.local` (never commit it) and fill in what you have:
 
 ```env
-NEXT_PUBLIC_SUPABASE_URL=your-project-url
-NEXT_PUBLIC_SUPABASE_ANON_KEY=your-anon-key
-SUPABASE_SERVICE_ROLE_KEY=your-service-role-key   # server only
-AI_API_KEY=your-ai-provider-key                   # server only
+DATABASE_URL=postgresql://...        # Supabase Postgres connection string (server only)
+GEMINI_API_KEY=...                   # https://aistudio.google.com/apikey (server only)
+GEMINI_MODEL=                        # optional, defaults to gemini-2.5-flash
 ```
 
-Then point the functions in `lib/services/*` at the API routes. The UI needs no other changes.
+- With `DATABASE_URL` set, run `npm run db:setup` once to create the schema and seed data; the services then use the API routes automatically.
+- With `GEMINI_API_KEY` set, the AI Rescue Coordinator page shows **Live AI** and Gemini refines and explains every match.
+- Both are optional: without them the app runs on browser demo data and the scoring formula. On Vercel, add the same variables under Project → Settings → Environment Variables.
 
 ---
 
@@ -296,9 +307,9 @@ Then point the functions in `lib/services/*` at the API routes. The UI needs no 
 | Frontend (all pages and flows) | ✅ Complete and fully interactive |
 | Shared inventory and status rules | ✅ Complete (`lib/inventory.ts`) |
 | Matching scoring engine | ✅ Complete (`lib/matching.ts`) |
-| Service layer and API contracts | ✅ Defined (`lib/services`) |
-| Backend API and Supabase database | 🔜 Next phase, designed above |
-| AI model refinement and explanations | 🔜 Next phase |
+| Service layer and API contracts | ✅ Complete (`lib/services`) |
+| Backend API and Supabase database | ✅ Implemented (`app/api`, `lib/server`, `npm run db:setup`) |
+| AI model refinement and explanations | ✅ Gemini (`lib/server/ai-coordinator.ts`), with formula fallback |
 | Payments | ❌ Out of scope: customers pay at pickup |
 
 The current build stores demo data in the browser (`localStorage`). You can reset it anytime from **Settings → Reset demo data**.

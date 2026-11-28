@@ -1,12 +1,13 @@
 /**
  * NGO + rescue-coordinator service. Mirrors the shape a backend exposes.
  */
+import { type AiMatchReview, applyAiReview, buildAiMatchRequest } from "../ai-review";
 import { OPEN_CLAIM } from "../constants";
 import { matchableQuantity, rankCandidates } from "../matching";
 import type { Donation, MatchResult, NGO, ServiceResult } from "../types";
 import { sleep, toMeals } from "../utils";
 import { demoStore } from "./demo-store";
-import { offerDonation } from "./donations";
+import { getDonationById, offerDonation } from "./donations";
 import { apiRequest } from "./http";
 
 export async function getNGOs(): Promise<NGO[]> {
@@ -48,12 +49,35 @@ export function declinedNgoIds(donation: Donation) {
  * portion). Calls `/api/listings/:id/matches` when connected to Supabase.
  */
 export async function getMatchCandidates(donationId: string): Promise<ServiceResult<MatchResult>> {
+  const formula = await getFormulaMatches(donationId);
+  if (!formula.ok) return formula;
+  const donation = demoStore.getSnapshot().donations.find((d) => d.id === donationId) ?? (await getDonationById(donationId));
+  if (!donation) return formula;
+  return { ok: true, data: await refineWithAi(donation, formula.data) };
+}
+
+/**
+ * AI layer: sends the formula ranking to `/api/ai/matches` (Gemini). On any
+ * failure the formula ranking is returned unchanged, with the reason attached.
+ */
+async function refineWithAi(donation: Donation, result: MatchResult): Promise<MatchResult> {
+  if (!result.candidates.some((c) => c.eligible)) return result;
+  const res = await apiRequest<{ review: AiMatchReview | null; reason: string | null }>("/api/ai/matches", {
+    method: "POST",
+    body: JSON.stringify(buildAiMatchRequest(donation, result)),
+  });
+  if (!res.ok) return { ...result, aiFallbackReason: "AI service unavailable — showing the formula ranking." };
+  if (!res.data.review) return { ...result, aiFallbackReason: res.data.reason ?? undefined };
+  return applyAiReview(result, res.data.review);
+}
+
+async function getFormulaMatches(donationId: string): Promise<ServiceResult<MatchResult>> {
   await demoStore.readyPromise();
   if (demoStore.isRemote()) {
     return apiRequest<MatchResult>(`/api/listings/${encodeURIComponent(donationId)}/matches`);
   }
 
-  await sleep(900);
+  await sleep(400);
   const { donations, ngos } = demoStore.getSnapshot();
   const donation = donations.find((d) => d.id === donationId);
   if (!donation) return { ok: false, error: "Listing not found." };

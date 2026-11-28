@@ -3,6 +3,8 @@
 import { AnimatePresence, motion } from "motion/react";
 import {
   ArrowRight,
+  ArrowUp,
+  BrainCircuit,
   CheckCircle2,
   ChevronDown,
   Clock,
@@ -14,6 +16,7 @@ import {
   Package,
   Radar,
   RefreshCw,
+  ShieldCheck,
   Sparkles,
   Thermometer,
   XCircle,
@@ -36,12 +39,13 @@ import { useDemoState, useNow } from "@/lib/hooks";
 import { donationOpen, getInventory, listingStatus } from "@/lib/inventory";
 import { MAX_RADIUS_KM, weightsFor } from "@/lib/matching";
 import { updateClaimStatus } from "@/lib/services/donations";
+import { apiRequest } from "@/lib/services/http";
 import { confirmMatch, getMatchCandidates } from "@/lib/services/ngos";
 import type { Donation, DonationClaim, MatchResult } from "@/lib/types";
 import { cn, expiryLabel, formatQuantity } from "@/lib/utils";
 import { ExplanationList, FactorBreakdown, ScoreRing } from "./match-parts";
 
-const SCAN_STEPS = ["Isolating the donation portion of the batch", "Checking food-category compatibility", "Estimating distance and collection time", "Comparing how much each NGO can accept", "Weighing urgency and ranking"];
+const SCAN_STEPS = ["Isolating the donation portion of the batch", "Checking food-category compatibility", "Estimating distance and collection time", "Comparing how much each NGO can accept", "Weighing urgency and ranking", "AI coordinator reviewing the shortlist"];
 
 type Phase = "idle" | "loading" | "results" | "offered" | "confirmed";
 
@@ -98,15 +102,31 @@ export function MatchingWorkspace() {
 }
 
 function MatchingHeader() {
+  const [ai, setAi] = useState<{ configured: boolean; model: string | null } | null>(null);
+  useEffect(() => {
+    let live = true;
+    apiRequest<{ configured: boolean; model: string | null }>("/api/ai/matches").then((r) => {
+      if (live && r.ok) setAi(r.data);
+    });
+    return () => {
+      live = false;
+    };
+  }, []);
   return (
     <PageHeader
       eyebrow={
-        <Badge className="bg-lime text-forest ring-emerald/20">
-          <FlaskConical aria-hidden /> Demo scoring engine · not a live AI model
-        </Badge>
+        ai?.configured ? (
+          <Badge className="bg-forest text-lime ring-forest">
+            <BrainCircuit aria-hidden /> Live AI · {ai.model} + transparent scoring
+          </Badge>
+        ) : (
+          <Badge className="bg-lime text-forest ring-emerald/20">
+            <FlaskConical aria-hidden /> Scoring engine · add GEMINI_API_KEY for live AI
+          </Badge>
+        )
       }
       title="AI Rescue Coordinator"
-      description="Recommends NGOs for the donation portion of a batch — never the sale portion — using a transparent, weighted score. A preview of the planned AI-assisted coordination."
+      description="Recommends NGOs for the donation portion of a batch — never the sale portion. A transparent weighted score decides who is eligible; the AI model reviews the shortlist, refines the order and explains every recommendation."
     />
   );
 }
@@ -308,7 +328,7 @@ function Workspace({ donations, initialId, requested, now }: { donations: Donati
             ))}
           </ul>
           <p className="border-t border-line px-5 py-3 text-xs leading-relaxed text-muted">
-            Deterministic client-side scoring on demo data. Distances and ETAs are illustrative. A backend or AI service can replace this function later.
+            The formula decides eligibility and scores. The AI model (Gemini) may only re-order eligible NGOs and explain why — it can never make an ineligible NGO eligible. If the AI is unavailable, the formula ranking is used. Distances and ETAs are illustrative.
           </p>
         </Panel>
       </div>
@@ -341,6 +361,8 @@ function Workspace({ donations, initialId, requested, now }: { donations: Donati
               </Button>
             )}
           </div>
+
+          {(phase === "results" || phase === "confirmed" || phase === "offered") && result && <AiSummary result={result} />}
 
           <div className="border-t border-line">
             <AnimatePresence mode="wait">
@@ -396,8 +418,20 @@ function Workspace({ donations, initialId, requested, now }: { donations: Donati
                                 </Badge>
                               )}
                               {!c.eligible && <Badge className="bg-stone-100 text-stone-600 ring-stone-400/20">Not eligible</Badge>}
+                              {c.ai && c.ai.formulaRank > i + 1 && (
+                                <Badge className="bg-lime-soft text-forest ring-emerald/20">
+                                  <ArrowUp aria-hidden /> AI moved up from #{c.ai.formulaRank}
+                                </Badge>
+                              )}
                             </div>
-                            <p className="mt-0.5 line-clamp-1 text-[13px] text-muted">{c.explanation.summary}</p>
+                            {c.ai ? (
+                              <p className="mt-0.5 line-clamp-2 text-[13px] text-ink">
+                                <BrainCircuit className="mr-1 inline size-3.5 -translate-y-px text-emerald" aria-label="AI rationale" />
+                                {c.ai.rationale}
+                              </p>
+                            ) : (
+                              <p className="mt-0.5 line-clamp-1 text-[13px] text-muted">{c.explanation.summary}</p>
+                            )}
                             <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted">
                               <span className="inline-flex items-center gap-1"><Navigation className="size-3" aria-hidden /> {c.distanceKm} km</span>
                               <span className="inline-flex items-center gap-1"><Clock className="size-3" aria-hidden /> ETA ~{c.etaMinutes} min</span>
@@ -482,7 +516,10 @@ function Workspace({ donations, initialId, requested, now }: { donations: Donati
                     {selected.ngo.initials}
                   </span>
                   <div>
-                    <p className="text-xs text-white/60">Selected match · score {selected.score}</p>
+                    <p className="text-xs text-white/60">
+                      Selected match · score {selected.score}
+                      {result?.engine === "ai-refined" && selected.ngo.id === result.candidates[0]?.ngo.id && " · AI pick"}
+                    </p>
                     <p className="font-semibold">{selected.ngo.name}</p>
                   </div>
                 </div>
@@ -585,6 +622,45 @@ function Workspace({ donations, initialId, requested, now }: { donations: Donati
       )}
     </div>
     </>
+  );
+}
+
+function AiSummary({ result }: { result: MatchResult }) {
+  if (result.engine === "ai-refined" && result.ai) {
+    return (
+      <div className="border-t border-line bg-gradient-to-br from-lime-soft/60 to-white px-5 py-4 sm:px-6">
+        <div className="flex items-start gap-3">
+          <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-forest text-lime">
+            <BrainCircuit className="size-4" aria-hidden />
+          </span>
+          <div className="min-w-0 flex-1">
+            <p className="flex flex-wrap items-center gap-2 text-xs font-semibold uppercase tracking-wide text-emerald">
+              AI recommendation
+              <span className="rounded-md bg-white px-1.5 py-0.5 font-mono text-[10px] normal-case tracking-normal text-muted ring-1 ring-line">{result.ai.model}</span>
+              {result.ai.reordered && <span className="font-normal normal-case tracking-normal text-muted">· refined the formula order</span>}
+            </p>
+            <p className="mt-1 text-sm leading-relaxed text-ink">{result.ai.headline}</p>
+            {result.ai.pickupTips.length > 0 && (
+              <ul className="mt-2.5 space-y-1">
+                {result.ai.pickupTips.map((tip) => (
+                  <li key={tip} className="flex items-start gap-2 text-[13px] text-muted">
+                    <ShieldCheck className="mt-0.5 size-3.5 shrink-0 text-emerald" aria-hidden />
+                    {tip}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
+  if (!result.aiFallbackReason) return null;
+  return (
+    <div className="flex items-center gap-2 border-t border-line bg-ivory px-5 py-2.5 text-xs text-muted sm:px-6">
+      <Info className="size-3.5 shrink-0 text-subtle" aria-hidden />
+      {result.aiFallbackReason}
+    </div>
   );
 }
 
