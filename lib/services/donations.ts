@@ -1,14 +1,8 @@
 /**
  * Listing service — the contract the UI talks to.
  *
- * A listing ("Donation" for backward compatibility) is one surplus batch whose
- * inventory is shared between discounted sale and NGO donation. Every mutation
- * re-checks the derived inventory so quantities can never go negative or be
- * double-allocated.
- *
- * Today these functions operate on the in-browser demo store with a small
- * simulated latency. To connect a backend, re-implement them with `fetch`
- * calls to Next.js API routes / Supabase; the signatures stay the same.
+ * Routes requests to `/api/listings/*` when Supabase is connected, or uses the
+ * in-browser demo store when running without `.env.local` credentials.
  */
 import { CLAIM_META, MAX_RESERVATION_PER_ORDER, OPEN_CLAIM, canTransitionClaim } from "../constants";
 import { donationOpen, getInventory, isExpired, reservationCode, saleOpen } from "../inventory";
@@ -22,7 +16,11 @@ import type {
   StatusEvent,
 } from "../types";
 import { createId, formatQuantity, sleep } from "../utils";
+import { checkAllocation } from "../validation";
 import { demoStore } from "./demo-store";
+import { apiRequest } from "./http";
+
+export { checkAllocation };
 
 const LATENCY_MS = 450;
 
@@ -50,10 +48,27 @@ function find(id: string) {
 const isWhole = (n: number) => Number.isInteger(n) && n > 0;
 
 export async function getDonations(): Promise<Donation[]> {
+  await demoStore.readyPromise();
+  if (demoStore.isRemote()) {
+    const res = await apiRequest<Donation[]>("/api/listings");
+    if (res.ok) {
+      demoStore.setServerSnapshot({ donations: res.data });
+      return res.data;
+    }
+  }
   return demoStore.getSnapshot().donations;
 }
 
 export async function getDonationById(id: string): Promise<Donation | null> {
+  await demoStore.readyPromise();
+  if (demoStore.isRemote()) {
+    const res = await apiRequest<Donation>(`/api/listings/${encodeURIComponent(id)}`);
+    if (res.ok) {
+      demoStore.replaceDonation(res.data);
+      return res.data;
+    }
+    return null;
+  }
   return find(id);
 }
 
@@ -61,26 +76,17 @@ export async function getDonationById(id: string): Promise<Donation | null> {
 /* Listings                                                            */
 /* ------------------------------------------------------------------ */
 
-/** Validates allocation rules shared by the form and the service. */
-export function checkAllocation(
-  input: Pick<CreateDonationInput, "mode" | "quantity" | "saleQuantity" | "donationQuantity" | "originalPrice" | "discountedPrice">,
-): string | null {
-  const { mode, quantity, saleQuantity, donationQuantity } = input;
-  if (!isWhole(quantity)) return "Total quantity must be a whole number above zero.";
-  if (saleQuantity < 0 || donationQuantity < 0) return "Allocations can't be negative.";
-  if (saleQuantity + donationQuantity > quantity) return "Sale and donation allocations can't exceed the batch total.";
-  if (mode === "sell" && saleQuantity !== quantity) return "A sell listing allocates the whole batch to sale.";
-  if (mode === "donate" && donationQuantity !== quantity) return "A donate listing allocates the whole batch to donation.";
-  if (mode === "split" && (saleQuantity < 1 || donationQuantity < 1)) return "A split listing needs at least 1 unit in each channel.";
-  if (mode !== "donate") {
-    if (!input.originalPrice || input.originalPrice <= 0) return "Enter the original price.";
-    if (!input.discountedPrice || input.discountedPrice <= 0) return "Enter the discounted price.";
-    if (input.discountedPrice >= input.originalPrice) return "The discounted price must be lower than the original price.";
-  }
-  return null;
-}
-
 export async function createDonation(input: CreateDonationInput): Promise<ServiceResult<Donation>> {
+  await demoStore.readyPromise();
+  if (demoStore.isRemote()) {
+    const res = await apiRequest<Donation>("/api/listings", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+    if (res.ok) demoStore.replaceDonation(res.data);
+    return res;
+  }
+
   await sleep(LATENCY_MS + 250);
   const problem = checkAllocation(input);
   if (problem) return { ok: false, error: problem };
@@ -93,7 +99,6 @@ export async function createDonation(input: CreateDonationInput): Promise<Servic
   const id = nextDonationId(donations);
   const org = profile.organization;
   const sameAddress = input.address.trim().toLowerCase() === org.address.toLowerCase();
-  // Demo geocoding: reuse the organization's coordinates with a small offset.
   const jitter = sameAddress ? 0 : (id.charCodeAt(id.length - 1) % 7) * 0.0012;
   const actor = input.contactName.trim();
 
@@ -148,6 +153,13 @@ export async function createDonation(input: CreateDonationInput): Promise<Servic
 }
 
 export async function publishDraft(id: string): Promise<ServiceResult<Donation>> {
+  await demoStore.readyPromise();
+  if (demoStore.isRemote()) {
+    const res = await apiRequest<Donation>(`/api/listings/${encodeURIComponent(id)}/publish`, { method: "POST" });
+    if (res.ok) demoStore.replaceDonation(res.data);
+    return res;
+  }
+
   await sleep(LATENCY_MS);
   const d = find(id);
   if (!d) return { ok: false, error: "This listing could not be found." };
@@ -168,6 +180,16 @@ export async function publishDraft(id: string): Promise<ServiceResult<Donation>>
 }
 
 export async function cancelDonation(id: string, reason?: string): Promise<ServiceResult<Donation>> {
+  await demoStore.readyPromise();
+  if (demoStore.isRemote()) {
+    const res = await apiRequest<Donation>(`/api/listings/${encodeURIComponent(id)}/cancel`, {
+      method: "POST",
+      body: JSON.stringify({ reason }),
+    });
+    if (res.ok) demoStore.replaceDonation(res.data);
+    return res;
+  }
+
   await sleep(LATENCY_MS);
   const d = find(id);
   if (!d) return { ok: false, error: "This listing could not be found." };
@@ -216,6 +238,16 @@ export interface ReserveInput {
 }
 
 export async function reserveSale(id: string, input: ReserveInput): Promise<ServiceResult<{ donation: Donation; reservation: Reservation }>> {
+  await demoStore.readyPromise();
+  if (demoStore.isRemote()) {
+    const res = await apiRequest<{ donation: Donation; reservation: Reservation }>(
+      `/api/listings/${encodeURIComponent(id)}/reservations`,
+      { method: "POST", body: JSON.stringify(input) },
+    );
+    if (res.ok) demoStore.replaceDonation(res.data.donation);
+    return res;
+  }
+
   await sleep(LATENCY_MS);
   const d = find(id);
   if (!d) return { ok: false, error: "This listing could not be found." };
@@ -225,7 +257,6 @@ export async function reserveSale(id: string, input: ReserveInput): Promise<Serv
   if (input.quantity > MAX_RESERVATION_PER_ORDER) {
     return { ok: false, error: `You can reserve up to ${MAX_RESERVATION_PER_ORDER} per order in this demo.` };
   }
-  // Re-read inventory at write time so two quick reservations can't oversell.
   const inv = getInventory(d);
   if (input.quantity > inv.saleAvailable) {
     return {
@@ -264,6 +295,16 @@ export async function reserveSale(id: string, input: ReserveInput): Promise<Serv
 }
 
 export async function updateReservation(id: string, reservationId: string, to: "completed" | "cancelled"): Promise<ServiceResult<Donation>> {
+  await demoStore.readyPromise();
+  if (demoStore.isRemote()) {
+    const res = await apiRequest<Donation>(`/api/reservations/${encodeURIComponent(reservationId)}`, {
+      method: "PATCH",
+      body: JSON.stringify({ listingId: id, to }),
+    });
+    if (res.ok) demoStore.replaceDonation(res.data);
+    return res;
+  }
+
   await sleep(LATENCY_MS);
   const d = find(id);
   if (!d) return { ok: false, error: "This listing could not be found." };
@@ -335,12 +376,30 @@ function addClaim(
 
 /** An NGO accepts part (or all) of the donation allocation directly. */
 export async function claimDonation(id: string, ngoId: string, quantity: number, note?: string): Promise<ServiceResult<Donation>> {
+  await demoStore.readyPromise();
+  if (demoStore.isRemote()) {
+    const res = await apiRequest<Donation>(`/api/listings/${encodeURIComponent(id)}/claims`, {
+      method: "POST",
+      body: JSON.stringify({ ngoId, quantity, note }),
+    });
+    if (res.ok) demoStore.replaceDonation(res.data);
+    return res;
+  }
   await sleep(LATENCY_MS);
   return addClaim(id, ngoId, quantity, "accepted", { note });
 }
 
 /** The business offers donation units to an NGO, which can accept or decline. */
 export async function offerDonation(id: string, ngoId: string, quantity: number, score?: number): Promise<ServiceResult<Donation>> {
+  await demoStore.readyPromise();
+  if (demoStore.isRemote()) {
+    const res = await apiRequest<Donation>(`/api/listings/${encodeURIComponent(id)}/offers`, {
+      method: "POST",
+      body: JSON.stringify({ ngoId, quantity, score }),
+    });
+    if (res.ok) demoStore.replaceDonation(res.data);
+    return res;
+  }
   await sleep(LATENCY_MS);
   const name = ngoNameFor(ngoId) ?? "the organization";
   return addClaim(id, ngoId, quantity, "offered", {
@@ -355,6 +414,16 @@ export async function updateClaimStatus(
   to: ClaimStatus,
   options: { receivedQuantity?: number } = {},
 ): Promise<ServiceResult<Donation>> {
+  await demoStore.readyPromise();
+  if (demoStore.isRemote()) {
+    const res = await apiRequest<Donation>(`/api/claims/${encodeURIComponent(claimId)}`, {
+      method: "PATCH",
+      body: JSON.stringify({ listingId: id, to, receivedQuantity: options.receivedQuantity }),
+    });
+    if (res.ok) demoStore.replaceDonation(res.data);
+    return res;
+  }
+
   await sleep(LATENCY_MS);
   const d = find(id);
   if (!d) return { ok: false, error: "This listing could not be found." };
@@ -408,6 +477,20 @@ export async function updateClaimStatus(
   };
 }
 
-export function resetDemoData() {
+export async function resetDemoData(): Promise<ServiceResult<void>> {
+  await demoStore.readyPromise();
+  if (demoStore.isRemote()) {
+    const res = await apiRequest<{
+      donations: Donation[];
+      ngos: import("../types").NGO[];
+      profile: import("../types").DemoProfile;
+      preferences: import("../types").Preferences;
+      readNotificationIds: string[];
+    }>("/api/demo/reset", { method: "POST" });
+    if (!res.ok) return res;
+    demoStore.setServerSnapshot(res.data);
+    return { ok: true, data: undefined };
+  }
   demoStore.reset();
+  return { ok: true, data: undefined };
 }

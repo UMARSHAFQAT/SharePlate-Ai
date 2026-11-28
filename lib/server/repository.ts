@@ -1,0 +1,877 @@
+import { MAX_RESERVATION_PER_ORDER, OPEN_CLAIM } from "@/lib/constants";
+import { isExpired, reservationCode } from "@/lib/inventory";
+import { matchableQuantity, rankCandidates } from "@/lib/matching";
+import { DEFAULT_PREFERENCES, DEMO_PROFILE, SEED_NGOS, buildSeedDonations } from "@/lib/mock-data";
+import type {
+  ClaimStatus,
+  CreateDonationInput,
+  DemoProfile,
+  Donation,
+  DonationClaim,
+  DonorType,
+  FoodCategory,
+  ListingMode,
+  MatchResult,
+  NGO,
+  Preferences,
+  QuantityUnit,
+  Reservation,
+  ReservationStatus,
+  ServiceResult,
+  StatusEvent,
+  StorageRequirement,
+  VerificationStatus,
+} from "@/lib/types";
+import { createId, toMeals } from "@/lib/utils";
+import { checkAllocation } from "@/lib/validation";
+import { query, withTransaction } from "./db";
+
+const DEMO_PROFILE_ID = "demo-user";
+
+type TsValue = Date | string | null | undefined;
+
+function toIso(value: TsValue): string | undefined {
+  if (!value) return undefined;
+  return value instanceof Date ? value.toISOString() : new Date(value).toISOString();
+}
+
+function toDateStr(value: TsValue): string | undefined {
+  if (!value) return undefined;
+  return value instanceof Date ? value.toISOString().slice(0, 10) : String(value).slice(0, 10);
+}
+
+interface OrganizationRow {
+  id: string;
+  name: string;
+  type: DonorType;
+  address: string;
+  area: string;
+  lat: number;
+  lng: number;
+  contact_name: string;
+  contact_phone: string;
+  contact_email: string | null;
+  owned_by_demo_user: boolean;
+}
+
+interface ProfileJoinedRow {
+  id: string;
+  organization_id: string;
+  role: string;
+  job_title: string;
+  name: string;
+  email: string;
+  phone: string;
+  preferences: Partial<Preferences> | null;
+  read_notification_ids: string[] | null;
+  org_id: string;
+  org_name: string;
+  org_type: DonorType;
+  org_address: string;
+  org_area: string;
+  org_lat: number;
+  org_lng: number;
+}
+
+interface NgoRow {
+  id: string;
+  name: string;
+  initials: string;
+  type: NGO["type"];
+  area: string;
+  address: string;
+  lat: number;
+  lng: number;
+  mission: string;
+  accepted_categories: FoodCategory[];
+  daily_capacity_meals: number;
+  committed_meals: number;
+  cold_storage: boolean;
+  has_vehicle: boolean;
+  response_minutes: number;
+  verification_status: VerificationStatus;
+  verified_at: TsValue;
+  verification_note: string;
+  contact_name: string;
+  contact_email: string;
+  contact_phone: string;
+  people_served_weekly: number;
+  hours: string;
+  accent: string;
+}
+
+interface ReservationRow {
+  id: string;
+  listing_id: string;
+  code: string;
+  customer_name: string;
+  customer_phone: string | null;
+  quantity: number;
+  unit_price: number | string;
+  status: ReservationStatus;
+  created_at: Date | string;
+  updated_at: Date | string;
+}
+
+interface ClaimRow {
+  id: string;
+  listing_id: string;
+  ngo_id: string;
+  quantity: number;
+  status: ClaimStatus;
+  received_quantity: number | null;
+  match_score: number | null;
+  created_at: Date | string;
+  updated_at: Date | string;
+}
+
+interface EventRow {
+  id: string;
+  listing_id: string;
+  type: StatusEvent["type"];
+  channel: StatusEvent["channel"];
+  quantity: number | null;
+  note: string;
+  actor: string;
+  ref_id: string | null;
+  created_at: Date | string;
+}
+
+interface ListingRow {
+  id: string;
+  organization_id: string;
+  title: string;
+  category: FoodCategory;
+  description: string;
+  mode: ListingMode;
+  quantity: number;
+  sale_quantity: number;
+  donation_quantity: number;
+  unit: QuantityUnit;
+  original_price: number | string | null;
+  discounted_price: number | string | null;
+  pickup_deadline: TsValue;
+  prepared_at: TsValue;
+  expires_at: Date | string;
+  storage: StorageRequirement;
+  pickup_address: string;
+  pickup_area: string;
+  pickup_instructions: string | null;
+  pickup_lat: number;
+  pickup_lng: number;
+  donor_name: string;
+  donor_type: DonorType;
+  donor_contact_name: string;
+  donor_contact_phone: string;
+  donor_contact_email: string | null;
+  photo_url: string | null;
+  draft: boolean;
+  cancelled_at: TsValue;
+  safety_declared_at: TsValue;
+  owned_by_current_user: boolean;
+  created_at: Date | string;
+}
+
+export interface PersistedAppState {
+  donations: Donation[];
+  ngos: NGO[];
+  profile: DemoProfile;
+  preferences: Preferences;
+  readNotificationIds: string[];
+}
+
+function mapNgo(row: NgoRow): NGO {
+  return {
+    id: row.id,
+    name: row.name,
+    initials: row.initials,
+    type: row.type,
+    area: row.area,
+    address: row.address,
+    lat: Number(row.lat),
+    lng: Number(row.lng),
+    mission: row.mission,
+    acceptedCategories: row.accepted_categories ?? [],
+    dailyCapacityMeals: Number(row.daily_capacity_meals),
+    committedMeals: Number(row.committed_meals),
+    coldStorage: Boolean(row.cold_storage),
+    hasVehicle: Boolean(row.has_vehicle),
+    responseMinutes: Number(row.response_minutes),
+    verification: {
+      status: row.verification_status,
+      reviewedOn: toDateStr(row.verified_at),
+      note: row.verification_note,
+    },
+    contact: {
+      name: row.contact_name,
+      email: row.contact_email,
+      phone: row.contact_phone,
+    },
+    peopleServedWeekly: Number(row.people_served_weekly),
+    hours: row.hours,
+    accent: row.accent,
+  };
+}
+
+function groupByListing<T extends { listing_id: string }>(rows: T[]): Map<string, T[]> {
+  const map = new Map<string, T[]>();
+  for (const row of rows) {
+    const list = map.get(row.listing_id);
+    if (list) list.push(row);
+    else map.set(row.listing_id, [row]);
+  }
+  return map;
+}
+
+function mapListing(row: ListingRow, reservations: ReservationRow[], claims: ClaimRow[], events: EventRow[]): Donation {
+  const mappedReservations: Reservation[] = reservations.map((r) => ({
+    id: r.id,
+    code: r.code,
+    customerName: r.customer_name,
+    customerPhone: r.customer_phone ?? undefined,
+    quantity: Number(r.quantity),
+    unitPrice: Number(r.unit_price),
+    status: r.status,
+    createdAt: toIso(r.created_at)!,
+    updatedAt: toIso(r.updated_at)!,
+  }));
+
+  const mappedClaims: DonationClaim[] = claims.map((c) => ({
+    id: c.id,
+    ngoId: c.ngo_id,
+    quantity: Number(c.quantity),
+    status: c.status,
+    receivedQuantity: c.received_quantity != null ? Number(c.received_quantity) : undefined,
+    matchScore: c.match_score != null ? Number(c.match_score) : undefined,
+    createdAt: toIso(c.created_at)!,
+    updatedAt: toIso(c.updated_at)!,
+  }));
+
+  const history: StatusEvent[] = events.map((e) => ({
+    id: e.id,
+    type: e.type,
+    channel: e.channel,
+    at: toIso(e.created_at)!,
+    note: e.note,
+    actor: e.actor,
+    quantity: e.quantity != null ? Number(e.quantity) : undefined,
+    refId: e.ref_id ?? undefined,
+  }));
+
+  const expiresAt = toIso(row.expires_at)!;
+
+  return {
+    id: row.id,
+    title: row.title,
+    category: row.category,
+    description: row.description,
+    mode: row.mode,
+    quantity: Number(row.quantity),
+    saleQuantity: Number(row.sale_quantity),
+    donationQuantity: Number(row.donation_quantity),
+    unit: row.unit,
+    pricing:
+      row.mode !== "donate" && row.original_price != null && row.discounted_price != null
+        ? {
+            originalPrice: Number(row.original_price),
+            discountedPrice: Number(row.discounted_price),
+            pickupDeadline: toIso(row.pickup_deadline) ?? expiresAt,
+          }
+        : undefined,
+    preparedAt: toIso(row.prepared_at),
+    expiresAt,
+    storage: row.storage,
+    pickup: {
+      address: row.pickup_address,
+      area: row.pickup_area,
+      instructions: row.pickup_instructions ?? undefined,
+      lat: Number(row.pickup_lat),
+      lng: Number(row.pickup_lng),
+    },
+    donor: {
+      id: row.organization_id,
+      name: row.donor_name,
+      type: row.donor_type,
+      contactName: row.donor_contact_name,
+      contactPhone: row.donor_contact_phone,
+      contactEmail: row.donor_contact_email ?? undefined,
+    },
+    image: row.photo_url ?? undefined,
+    draft: row.draft ? true : undefined,
+    cancelledAt: toIso(row.cancelled_at),
+    safetyDeclaredAt: toIso(row.safety_declared_at),
+    reservations: mappedReservations,
+    claims: mappedClaims,
+    createdAt: toIso(row.created_at)!,
+    history,
+    ownedByCurrentUser: Boolean(row.owned_by_current_user),
+  };
+}
+
+function mergePreferences(raw: Partial<Preferences> | null | undefined): Preferences {
+  return {
+    notifications: { ...DEFAULT_PREFERENCES.notifications, ...(raw?.notifications ?? {}) },
+    display: { ...DEFAULT_PREFERENCES.display, ...(raw?.display ?? {}) },
+    business: { ...DEFAULT_PREFERENCES.business, ...(raw?.business ?? {}) },
+  };
+}
+
+async function fetchListings(listingId?: string): Promise<Donation[]> {
+  const filter = listingId ? "where listing_id = $1" : "";
+  const listFilter = listingId ? "where id = $1" : "";
+  const params = listingId ? [listingId] : [];
+
+  const [listingsRes, resRes, claimsRes, eventsRes] = await Promise.all([
+    query<ListingRow>(`select * from public.listings ${listFilter} order by created_at desc`, params),
+    query<ReservationRow>(`select * from public.reservations ${filter} order by created_at asc`, params),
+    query<ClaimRow>(`select * from public.donation_claims ${filter} order by created_at asc`, params),
+    query<EventRow>(`select * from public.listing_events ${filter} order by created_at asc`, params),
+  ]);
+
+  const resByListing = groupByListing(resRes.rows);
+  const claimsByListing = groupByListing(claimsRes.rows);
+  const eventsByListing = groupByListing(eventsRes.rows);
+
+  return listingsRes.rows.map((row) =>
+    mapListing(row, resByListing.get(row.id) ?? [], claimsByListing.get(row.id) ?? [], eventsByListing.get(row.id) ?? []),
+  );
+}
+
+export async function getListings(): Promise<Donation[]> {
+  return fetchListings();
+}
+
+export async function getListingById(id: string): Promise<Donation | null> {
+  const rows = await fetchListings(id);
+  return rows[0] ?? null;
+}
+
+export async function getNgos(): Promise<NGO[]> {
+  const res = await query<NgoRow>("select * from public.ngos order by name asc");
+  return res.rows.map(mapNgo);
+}
+
+export async function getProfileState() {
+  const res = await query<ProfileJoinedRow>(
+    `select p.id, p.organization_id, p.role, p.job_title, p.name, p.email, p.phone, p.preferences, p.read_notification_ids,
+            o.id as org_id, o.name as org_name, o.type as org_type, o.address as org_address, o.area as org_area, o.lat as org_lat, o.lng as org_lng
+       from public.profiles p
+       join public.organizations o on o.id = p.organization_id
+      where p.id = $1`,
+    [DEMO_PROFILE_ID],
+  );
+  const row = res.rows[0];
+  if (!row) {
+    throw new Error("Database has no tables or seed data yet. Run `npm run db:setup` first.");
+  }
+  return {
+    profile: {
+      name: row.name,
+      role: row.job_title,
+      email: row.email,
+      phone: row.phone,
+      organization: {
+        id: row.org_id,
+        name: row.org_name,
+        type: row.org_type,
+        address: row.org_address,
+        area: row.org_area,
+        lat: Number(row.org_lat),
+        lng: Number(row.org_lng),
+      },
+    } satisfies DemoProfile,
+    preferences: mergePreferences(row.preferences),
+    readNotificationIds: row.read_notification_ids ?? [],
+  };
+}
+
+export async function getFullState(): Promise<PersistedAppState> {
+  const [donations, ngos, profileBundle] = await Promise.all([getListings(), getNgos(), getProfileState()]);
+  return {
+    donations,
+    ngos,
+    profile: profileBundle.profile,
+    preferences: profileBundle.preferences,
+    readNotificationIds: profileBundle.readNotificationIds,
+  };
+}
+
+export async function createListing(input: CreateDonationInput): Promise<ServiceResult<Donation>> {
+  const problem = checkAllocation(input);
+  if (problem) return { ok: false, error: problem };
+  if (input.donationQuantity > 0 && !input.safetyDeclared && !input.draft) {
+    return { ok: false, error: "Confirm the food handling and safety declaration before donating." };
+  }
+
+  const { profile } = await getProfileState();
+  const org = profile.organization;
+  const nowIso = new Date().toISOString();
+  const actor = input.contactName.trim();
+
+  const nextId = await withTransaction(async (client) => {
+    const idRes = await client.query<{ id: string }>("select public.next_listing_id() as id");
+    const id = idRes.rows[0]?.id;
+    if (!id) throw new Error("Could not generate listing ID.");
+
+    const sameAddress = input.address.trim().toLowerCase() === org.address.toLowerCase();
+    const jitter = sameAddress ? 0 : (id.charCodeAt(id.length - 1) % 7) * 0.0012;
+
+    await client.query(
+      `insert into public.listings (
+        id, organization_id, title, category, description, mode,
+        quantity, sale_quantity, donation_quantity, unit,
+        original_price, discounted_price, pickup_deadline,
+        prepared_at, expires_at, storage,
+        pickup_address, pickup_area, pickup_instructions, pickup_lat, pickup_lng,
+        donor_name, donor_type, donor_contact_name, donor_contact_phone, donor_contact_email,
+        photo_url, draft, safety_declared_at, owned_by_current_user, created_at
+      ) values (
+        $1, $2, $3, $4, $5, $6,
+        $7, $8, $9, $10,
+        $11, $12, $13,
+        $14, $15, $16,
+        $17, $18, $19, $20, $21,
+        $22, $23, $24, $25, $26,
+        $27, $28, $29, true, $30
+      )`,
+      [
+        id,
+        org.id,
+        input.title.trim(),
+        input.category,
+        input.description.trim(),
+        input.mode,
+        input.quantity,
+        input.saleQuantity,
+        input.donationQuantity,
+        input.unit,
+        input.mode !== "donate" ? input.originalPrice ?? null : null,
+        input.mode !== "donate" ? input.discountedPrice ?? null : null,
+        input.mode !== "donate" ? input.pickupDeadline ?? input.expiresAt : null,
+        input.preparedAt || null,
+        input.expiresAt,
+        input.storage,
+        input.address.trim(),
+        input.area.trim() || org.area,
+        input.instructions?.trim() || null,
+        org.lat + jitter,
+        org.lng - jitter,
+        org.name,
+        org.type,
+        actor,
+        input.contactPhone.trim(),
+        input.contactEmail?.trim() || null,
+        input.image ?? null,
+        Boolean(input.draft),
+        input.safetyDeclared ? nowIso : null,
+        nowIso,
+      ],
+    );
+
+    await client.query(
+      `insert into public.listing_events (id, listing_id, type, channel, quantity, note, actor, created_at)
+       values ($1, $2, $3, 'batch', $4, $5, $6, $7)`,
+      [
+        createId("ev"),
+        id,
+        input.draft ? "draft_saved" : "listed",
+        input.draft ? null : input.quantity,
+        input.draft ? "Saved as draft" : `Listed by ${org.name}`,
+        actor,
+        nowIso,
+      ],
+    );
+
+    return id;
+  });
+
+  const created = await getListingById(nextId);
+  return created ? { ok: true, data: created } : { ok: false, error: "Created listing could not be loaded." };
+}
+
+export async function publishListing(id: string): Promise<ServiceResult<Donation>> {
+  const existing = await getListingById(id);
+  if (!existing) return { ok: false, error: "This listing could not be found." };
+  if (!existing.draft) return { ok: false, error: "This listing is already published." };
+  if (isExpired(existing)) return { ok: false, error: "This draft has passed its safe collection time. Create a new listing instead." };
+
+  const problem = checkAllocation({
+    ...existing,
+    originalPrice: existing.pricing?.originalPrice,
+    discountedPrice: existing.pricing?.discountedPrice,
+  });
+  if (problem) return { ok: false, error: problem };
+
+  const { profile } = await getProfileState();
+  const nowIso = new Date().toISOString();
+
+  await withTransaction(async (client) => {
+    await client.query(
+      `update public.listings
+          set draft = false,
+              safety_declared_at = coalesce(safety_declared_at, $2)
+        where id = $1`,
+      [id, existing.donationQuantity > 0 ? nowIso : null],
+    );
+    await client.query(
+      `insert into public.listing_events (id, listing_id, type, channel, quantity, note, actor, created_at)
+       values ($1, $2, 'published', 'batch', $3, 'Draft published', $4, $5)`,
+      [createId("ev"), id, existing.quantity, profile.name, nowIso],
+    );
+  });
+
+  const updated = await getListingById(id);
+  return updated ? { ok: true, data: updated } : { ok: false, error: "Published listing could not be loaded." };
+}
+
+type RpcResponse = { ok?: boolean; error?: string; reservation_id?: string; claim_id?: string };
+
+async function callRpc(sql: string, params: unknown[]): Promise<RpcResponse> {
+  const res = await query<{ result: RpcResponse }>(sql, params);
+  return res.rows[0]?.result ?? { ok: false, error: "Empty database RPC response." };
+}
+
+export async function cancelListing(id: string, reason?: string): Promise<ServiceResult<Donation>> {
+  const { profile } = await getProfileState();
+  const res = await callRpc("select public.sp_cancel_listing($1, $2, $3) as result", [id, reason ?? null, profile.name]);
+  if (!res.ok) return { ok: false, error: res.error ?? "Could not cancel listing." };
+
+  const updated = await getListingById(id);
+  return updated ? { ok: true, data: updated } : { ok: false, error: "Listing could not be loaded." };
+}
+
+export async function reserveListing(
+  id: string,
+  input: { customerName: string; customerPhone?: string; quantity: number },
+): Promise<ServiceResult<{ donation: Donation; reservation: Reservation }>> {
+  const existing = await getListingById(id);
+  if (!existing) return { ok: false, error: "This listing could not be found." };
+
+  const reservationId = createId("rs");
+  const code = reservationCode(Date.now() + existing.reservations.length * 7919);
+  const res = await callRpc("select public.sp_reserve_sale($1, $2, $3, $4, $5, $6, $7) as result", [
+    id,
+    reservationId,
+    code,
+    input.customerName,
+    input.customerPhone ?? null,
+    input.quantity,
+    MAX_RESERVATION_PER_ORDER,
+  ]);
+  if (!res.ok) return { ok: false, error: res.error ?? "Could not reserve portions." };
+
+  const updated = await getListingById(id);
+  const reservation = updated?.reservations.find((r) => r.id === reservationId);
+  if (!updated || !reservation) return { ok: false, error: "Reservation saved but could not be reloaded." };
+  return { ok: true, data: { donation: updated, reservation } };
+}
+
+export async function updateReservationStatus(
+  reservationId: string,
+  to: "completed" | "cancelled",
+  listingId?: string,
+): Promise<ServiceResult<Donation>> {
+  let targetListingId = listingId;
+  if (!targetListingId) {
+    const found = await query<{ listing_id: string }>("select listing_id from public.reservations where id = $1", [reservationId]);
+    targetListingId = found.rows[0]?.listing_id;
+  }
+  if (!targetListingId) return { ok: false, error: "This reservation could not be found." };
+
+  const { profile } = await getProfileState();
+  const res = await callRpc("select public.sp_update_reservation_status($1, $2, $3, $4) as result", [
+    targetListingId,
+    reservationId,
+    to,
+    profile.name,
+  ]);
+  if (!res.ok) return { ok: false, error: res.error ?? "Could not update reservation." };
+
+  const updated = await getListingById(targetListingId);
+  return updated ? { ok: true, data: updated } : { ok: false, error: "Listing could not be loaded." };
+}
+
+export async function createListingClaim(
+  id: string,
+  params: { ngoId: string; quantity: number; status: "offered" | "accepted"; score?: number; note?: string },
+): Promise<ServiceResult<Donation>> {
+  const { profile } = await getProfileState();
+  const claimId = createId("cl");
+  const res = await callRpc("select public.sp_create_claim($1, $2, $3, $4, $5, $6, $7, $8) as result", [
+    id,
+    claimId,
+    params.ngoId,
+    params.quantity,
+    params.status,
+    params.score ?? null,
+    params.note ?? null,
+    profile.name,
+  ]);
+  if (!res.ok) return { ok: false, error: res.error ?? "Could not create claim." };
+
+  const updated = await getListingById(id);
+  return updated ? { ok: true, data: updated } : { ok: false, error: "Listing could not be loaded." };
+}
+
+export async function updateClaimStatusById(
+  claimId: string,
+  to: ClaimStatus,
+  receivedQuantity?: number,
+  listingId?: string,
+): Promise<ServiceResult<Donation>> {
+  let targetListingId = listingId;
+  if (!targetListingId) {
+    const found = await query<{ listing_id: string }>("select listing_id from public.donation_claims where id = $1", [claimId]);
+    targetListingId = found.rows[0]?.listing_id;
+  }
+  if (!targetListingId) return { ok: false, error: "This claim could not be found." };
+
+  const { profile } = await getProfileState();
+  const res = await callRpc("select public.sp_update_claim_status($1, $2, $3, $4, $5) as result", [
+    targetListingId,
+    claimId,
+    to,
+    receivedQuantity ?? null,
+    profile.name,
+  ]);
+  if (!res.ok) return { ok: false, error: res.error ?? "Could not update claim." };
+
+  const updated = await getListingById(targetListingId);
+  return updated ? { ok: true, data: updated } : { ok: false, error: "Listing could not be loaded." };
+}
+
+export async function getMatchesForListing(donationId: string): Promise<ServiceResult<MatchResult>> {
+  const [donations, ngos] = await Promise.all([getListings(), getNgos()]);
+  const donation = donations.find((d) => d.id === donationId);
+  if (!donation) return { ok: false, error: "Listing not found." };
+  const quantity = matchableQuantity(donation);
+  if (quantity <= 0) return { ok: false, error: "This batch has no open donation quantity to match." };
+
+  const activeLoad: Record<string, number> = {};
+  for (const d of donations) {
+    if (d.id === donationId) continue;
+    for (const c of d.claims) {
+      if (OPEN_CLAIM.includes(c.status)) activeLoad[c.ngoId] = (activeLoad[c.ngoId] ?? 0) + toMeals(c.quantity, d.unit);
+    }
+  }
+  const declinedIds = donation.claims.filter((c) => c.status === "declined").map((c) => c.ngoId);
+  const busy = donation.claims.filter((c) => OPEN_CLAIM.includes(c.status)).map((c) => c.ngoId);
+
+  return {
+    ok: true,
+    data: {
+      donationId,
+      quantity,
+      candidates: rankCandidates(
+        donation,
+        ngos.filter((n) => !busy.includes(n.id)),
+        { activeLoad, quantity, declinedNgoIds: declinedIds },
+      ),
+      computedAt: new Date().toISOString(),
+      engine: "local-demo-scoring",
+    },
+  };
+}
+
+export async function patchProfileState(patch: {
+  profile?: {
+    name?: string;
+    role?: string;
+    email?: string;
+    phone?: string;
+    organization?: Partial<DemoProfile["organization"]>;
+  };
+  preferences?: {
+    notifications?: Record<string, boolean>;
+    display?: Record<string, boolean>;
+    business?: { commissionRate: number };
+  };
+  readNotificationIds?: string[];
+}) {
+  const current = await getProfileState();
+
+  const nextPrefs: Preferences = {
+    notifications: { ...current.preferences.notifications, ...(patch.preferences?.notifications ?? {}) },
+    display: { ...current.preferences.display, ...(patch.preferences?.display ?? {}) },
+    business: {
+      commissionRate:
+        patch.preferences?.business?.commissionRate !== undefined
+          ? Math.min(0.5, Math.max(0, patch.preferences.business.commissionRate))
+          : current.preferences.business.commissionRate,
+    },
+  };
+
+  const nextReadIds = patch.readNotificationIds
+    ? Array.from(new Set([...current.readNotificationIds, ...patch.readNotificationIds])).slice(-200)
+    : current.readNotificationIds;
+
+  await withTransaction(async (client) => {
+    const orgPatch = patch.profile?.organization;
+    if (orgPatch) {
+      await client.query(
+        `update public.organizations
+            set name = coalesce($2, name),
+                type = coalesce($3, type),
+                address = coalesce($4, address),
+                area = coalesce($5, area)
+          where id = $1`,
+        [
+          current.profile.organization.id,
+          orgPatch.name ?? null,
+          orgPatch.type ?? null,
+          orgPatch.address ?? null,
+          orgPatch.area ?? null,
+        ],
+      );
+    }
+
+    await client.query(
+      `update public.profiles
+          set name = coalesce($2, name),
+              job_title = coalesce($3, job_title),
+              email = coalesce($4, email),
+              phone = coalesce($5, phone),
+              preferences = $6::jsonb,
+              read_notification_ids = $7::text[],
+              updated_at = now()
+        where id = $1`,
+      [
+        DEMO_PROFILE_ID,
+        patch.profile?.name ?? null,
+        patch.profile?.role ?? null,
+        patch.profile?.email ?? null,
+        patch.profile?.phone ?? null,
+        JSON.stringify(nextPrefs),
+        nextReadIds,
+      ],
+    );
+  });
+
+  return getProfileState();
+}
+
+export async function resetDemoDatabase(): Promise<PersistedAppState> {
+  const seedDonations = buildSeedDonations(Date.now());
+
+  const orgMap = new Map<string, OrganizationRow>();
+  const ownOrg = DEMO_PROFILE.organization;
+  orgMap.set(ownOrg.id, {
+    id: ownOrg.id,
+    name: ownOrg.name,
+    type: ownOrg.type,
+    address: ownOrg.address,
+    area: ownOrg.area,
+    lat: ownOrg.lat,
+    lng: ownOrg.lng,
+    contact_name: DEMO_PROFILE.name,
+    contact_phone: DEMO_PROFILE.phone,
+    contact_email: DEMO_PROFILE.email,
+    owned_by_demo_user: true,
+  });
+  for (const d of seedDonations) {
+    if (!orgMap.has(d.donor.id)) {
+      orgMap.set(d.donor.id, {
+        id: d.donor.id,
+        name: d.donor.name,
+        type: d.donor.type,
+        address: d.pickup.address,
+        area: d.pickup.area,
+        lat: d.pickup.lat,
+        lng: d.pickup.lng,
+        contact_name: d.donor.contactName,
+        contact_phone: d.donor.contactPhone,
+        contact_email: d.donor.contactEmail ?? null,
+        owned_by_demo_user: d.ownedByCurrentUser,
+      });
+    }
+  }
+
+  await withTransaction(async (client) => {
+    await client.query(
+      "truncate table public.listing_events, public.donation_claims, public.reservations, public.listings, public.profiles, public.ngos, public.organizations restart identity cascade",
+    );
+    await client.query("select setval('public.listing_id_seq', 1043, false)");
+
+    for (const org of orgMap.values()) {
+      await client.query(
+        `insert into public.organizations (id, name, type, address, area, lat, lng, contact_name, contact_phone, contact_email, owned_by_demo_user)
+         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+        [org.id, org.name, org.type, org.address, org.area, org.lat, org.lng, org.contact_name, org.contact_phone, org.contact_email, org.owned_by_demo_user],
+      );
+    }
+
+    await client.query(
+      `insert into public.profiles (id, organization_id, role, job_title, name, email, phone, preferences, read_notification_ids)
+       values ($1,$2,'business',$3,$4,$5,$6,$7::jsonb,$8::text[])`,
+      [DEMO_PROFILE_ID, ownOrg.id, DEMO_PROFILE.role, DEMO_PROFILE.name, DEMO_PROFILE.email, DEMO_PROFILE.phone, JSON.stringify(DEFAULT_PREFERENCES), []],
+    );
+
+    for (const n of SEED_NGOS) {
+      await client.query(
+        `insert into public.ngos (
+          id, name, initials, type, area, address, lat, lng, mission, accepted_categories,
+          daily_capacity_meals, committed_meals, cold_storage, has_vehicle, response_minutes,
+          verification_status, verified_at, verification_note,
+          contact_name, contact_email, contact_phone, people_served_weekly, hours, accent
+        ) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::text[],$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24)`,
+        [
+          n.id, n.name, n.initials, n.type, n.area, n.address, n.lat, n.lng, n.mission, n.acceptedCategories,
+          n.dailyCapacityMeals, n.committedMeals, n.coldStorage, n.hasVehicle, n.responseMinutes,
+          n.verification.status, n.verification.reviewedOn ?? null, n.verification.note,
+          n.contact.name, n.contact.email, n.contact.phone, n.peopleServedWeekly, n.hours, n.accent,
+        ],
+      );
+    }
+
+    for (const d of seedDonations) {
+      await client.query(
+        `insert into public.listings (
+          id, organization_id, title, category, description, mode,
+          quantity, sale_quantity, donation_quantity, unit,
+          original_price, discounted_price, pickup_deadline,
+          prepared_at, expires_at, storage,
+          pickup_address, pickup_area, pickup_instructions, pickup_lat, pickup_lng,
+          donor_name, donor_type, donor_contact_name, donor_contact_phone, donor_contact_email,
+          photo_url, draft, cancelled_at, safety_declared_at, owned_by_current_user, created_at
+        ) values (
+          $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32
+        )`,
+        [
+          d.id, d.donor.id, d.title, d.category, d.description, d.mode,
+          d.quantity, d.saleQuantity, d.donationQuantity, d.unit,
+          d.pricing?.originalPrice ?? null, d.pricing?.discountedPrice ?? null, d.pricing?.pickupDeadline ?? null,
+          d.preparedAt ?? null, d.expiresAt, d.storage,
+          d.pickup.address, d.pickup.area, d.pickup.instructions ?? null, d.pickup.lat, d.pickup.lng,
+          d.donor.name, d.donor.type, d.donor.contactName, d.donor.contactPhone, d.donor.contactEmail ?? null,
+          d.image ?? null, Boolean(d.draft), d.cancelledAt ?? null, d.safetyDeclaredAt ?? null, d.ownedByCurrentUser, d.createdAt,
+        ],
+      );
+
+      for (const r of d.reservations) {
+        await client.query(
+          `insert into public.reservations (id, listing_id, code, customer_name, customer_phone, quantity, unit_price, status, created_at, updated_at)
+           values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+          [r.id, d.id, r.code, r.customerName, r.customerPhone ?? null, r.quantity, r.unitPrice, r.status, r.createdAt, r.updatedAt],
+        );
+      }
+
+      for (const c of d.claims) {
+        await client.query(
+          `insert into public.donation_claims (id, listing_id, ngo_id, quantity, status, received_quantity, match_score, created_at, updated_at)
+           values ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+          [c.id, d.id, c.ngoId, c.quantity, c.status, c.receivedQuantity ?? null, c.matchScore ?? null, c.createdAt, c.updatedAt],
+        );
+      }
+
+      for (const e of d.history) {
+        await client.query(
+          `insert into public.listing_events (id, listing_id, type, channel, quantity, note, actor, ref_id, created_at)
+           values ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+          [e.id, d.id, e.type, e.channel, e.quantity ?? null, e.note, e.actor, e.refId ?? null, e.at],
+        );
+      }
+    }
+  });
+
+  return getFullState();
+}

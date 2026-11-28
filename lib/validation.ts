@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { FOOD_CATEGORIES, LISTING_MODES, QUANTITY_UNITS, STORAGE_OPTIONS } from "./constants";
-import type { FoodCategory, ListingMode, QuantityUnit, StorageRequirement } from "./types";
+import type { CreateDonationInput, FoodCategory, ListingMode, QuantityUnit, StorageRequirement } from "./types";
 
 const wholeNumber = /^\d+$/;
 const money = /^\d+(\.\d{1,2})?$/;
@@ -113,3 +113,117 @@ export function resolveAllocation(v: Pick<DonationFormValues, "mode" | "quantity
   const donation = wholeNumber.test(v.donationQuantity.trim()) ? Number(v.donationQuantity) : 0;
   return { total, sale, donation };
 }
+
+const isPositiveWhole = (n: number) => Number.isInteger(n) && n > 0;
+
+/** Validates allocation rules shared by the form, client service, and API routes. */
+export function checkAllocation(
+  input: Pick<CreateDonationInput, "mode" | "quantity" | "saleQuantity" | "donationQuantity" | "originalPrice" | "discountedPrice">,
+): string | null {
+  const { mode, quantity, saleQuantity, donationQuantity } = input;
+  if (!isPositiveWhole(quantity)) return "Total quantity must be a whole number above zero.";
+  if (saleQuantity < 0 || donationQuantity < 0) return "Allocations can't be negative.";
+  if (saleQuantity + donationQuantity > quantity) return "Sale and donation allocations can't exceed the batch total.";
+  if (mode === "sell" && saleQuantity !== quantity) return "A sell listing allocates the whole batch to sale.";
+  if (mode === "donate" && donationQuantity !== quantity) return "A donate listing allocates the whole batch to donation.";
+  if (mode === "split" && (saleQuantity < 1 || donationQuantity < 1)) return "A split listing needs at least 1 unit in each channel.";
+  if (mode !== "donate") {
+    if (!input.originalPrice || input.originalPrice <= 0) return "Enter the original price.";
+    if (!input.discountedPrice || input.discountedPrice <= 0) return "Enter the discounted price.";
+    if (input.discountedPrice >= input.originalPrice) return "The discounted price must be lower than the original price.";
+  }
+  return null;
+}
+
+/* ------------------------------------------------------------------ */
+/* API request payload schemas (shared between routes and services)   */
+/* ------------------------------------------------------------------ */
+
+const donorTypes = ["restaurant", "bakery", "caterer", "grocer", "hotel", "cafe"] as const;
+
+export const createDonationPayloadSchema = z.object({
+  title: z.string().trim().min(3).max(80),
+  category: z.enum(FOOD_CATEGORIES as [FoodCategory, ...FoodCategory[]]),
+  description: z.string().trim().min(10).max(500),
+  mode: z.enum(LISTING_MODES as [ListingMode, ...ListingMode[]]),
+  quantity: z.number().int().min(1).max(10000),
+  saleQuantity: z.number().int().min(0),
+  donationQuantity: z.number().int().min(0),
+  unit: z.enum(QUANTITY_UNITS as [QuantityUnit, ...QuantityUnit[]]),
+  originalPrice: z.number().positive().optional(),
+  discountedPrice: z.number().positive().optional(),
+  pickupDeadline: z.string().optional(),
+  safetyDeclared: z.boolean().optional(),
+  draft: z.boolean().optional(),
+  preparedAt: z.string().optional(),
+  expiresAt: z.string().min(1),
+  storage: z.enum(STORAGE_OPTIONS as [StorageRequirement, ...StorageRequirement[]]),
+  address: z.string().trim().min(5),
+  area: z.string().trim().min(2),
+  instructions: z.string().trim().max(240).optional(),
+  contactName: z.string().trim().min(2),
+  contactPhone: z.string().trim().min(7),
+  contactEmail: z.union([z.literal(""), z.string().trim().email()]).optional(),
+  image: z.string().optional(),
+});
+
+export const cancelDonationPayloadSchema = z.object({
+  reason: z.string().trim().max(240).optional(),
+});
+
+export const reservePayloadSchema = z.object({
+  customerName: z.string().trim().min(1, "Enter a name for the reservation.").max(120),
+  customerPhone: z.string().trim().max(40).optional(),
+  quantity: z.number().int().positive("Choose a whole number of portions."),
+});
+
+export const updateReservationPayloadSchema = z.object({
+  listingId: z.string().min(1).optional(),
+  to: z.enum(["completed", "cancelled"]),
+});
+
+export const claimPayloadSchema = z.object({
+  ngoId: z.string().min(1, "Choose an organization."),
+  quantity: z.number().int().positive("Choose a whole quantity above zero."),
+  note: z.string().trim().max(300).optional(),
+  score: z.number().int().min(0).max(100).optional(),
+});
+
+export const updateClaimPayloadSchema = z.object({
+  listingId: z.string().min(1).optional(),
+  to: z.enum(["offered", "accepted", "picked_up", "received", "declined", "released"]),
+  receivedQuantity: z.number().int().min(0).optional(),
+});
+
+export const confirmMatchPayloadSchema = z.object({
+  ngoId: z.string().min(1),
+  quantity: z.number().int().positive(),
+  score: z.number().int().min(0).max(100),
+});
+
+export const profilePatchPayloadSchema = z.object({
+  profile: z
+    .object({
+      name: z.string().trim().min(2).max(100).optional(),
+      role: z.string().trim().min(1).max(100).optional(),
+      email: z.string().trim().email().optional(),
+      phone: z.string().trim().max(40).optional(),
+      organization: z
+        .object({
+          name: z.string().trim().min(2).max(120).optional(),
+          type: z.enum(donorTypes).optional(),
+          address: z.string().trim().min(2).max(200).optional(),
+          area: z.string().trim().min(1).max(100).optional(),
+        })
+        .optional(),
+    })
+    .optional(),
+  preferences: z
+    .object({
+      notifications: z.record(z.string(), z.boolean()).optional(),
+      display: z.record(z.string(), z.boolean()).optional(),
+      business: z.object({ commissionRate: z.number().min(0).max(0.5) }).optional(),
+    })
+    .optional(),
+  readNotificationIds: z.array(z.string()).optional(),
+});

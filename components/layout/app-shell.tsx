@@ -1,11 +1,12 @@
 "use client";
 
 import { AnimatePresence, motion } from "motion/react";
-import { FlaskConical, Menu, X } from "lucide-react";
+import { Database, FlaskConical, Menu, TriangleAlert, X } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import { LogoMark } from "@/components/ui/logo";
+import { useDemoState } from "@/lib/hooks";
 import { GlobalSearch } from "./global-search";
 import { pageTitle } from "./nav-config";
 import { SidebarContent } from "./sidebar";
@@ -14,6 +15,7 @@ import { NotificationsMenu, ProfileMenu } from "./topbar-menus";
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const [drawer, setDrawer] = useState(false);
+  const { backend, backendError } = useDemoState();
 
   useEffect(() => {
     if (!drawer) return;
@@ -91,9 +93,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <div className="hidden min-w-0 md:block">
               <p className="truncate font-display text-[15px] font-bold">{pageTitle(pathname)}</p>
             </div>
-            <span className="hidden items-center gap-1 rounded-full bg-coral-soft px-2.5 py-1 text-[11px] font-bold text-coral-dark md:inline-flex">
-              <FlaskConical className="size-3" aria-hidden /> Demo mode
-            </span>
+            {backend === "supabase" ? (
+              <span className="hidden items-center gap-1 rounded-full bg-mint px-2.5 py-1 text-[11px] font-bold text-emerald-dark md:inline-flex">
+                <Database className="size-3" aria-hidden /> Supabase DB
+              </span>
+            ) : backend === "demo" ? (
+              <span className="hidden items-center gap-1 rounded-full bg-coral-soft px-2.5 py-1 text-[11px] font-bold text-coral-dark md:inline-flex">
+                <FlaskConical className="size-3" aria-hidden /> Demo mode
+              </span>
+            ) : null}
             <div className="ml-auto flex flex-1 items-center justify-end gap-2 sm:gap-3">
               <GlobalSearch className="w-full max-w-xs xl:max-w-sm" />
               <NotificationsMenu />
@@ -109,6 +117,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
           className="mx-auto w-full max-w-[1400px] px-4 pb-16 pt-6 sm:px-6 sm:pt-8 lg:px-8"
         >
+          {backendError && (
+            <div className="mb-6 flex items-start gap-3 rounded-xl border border-warning/40 bg-warning-soft/75 px-4 py-3 text-[13px] text-warning-ink">
+              <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden />
+              <div>
+                <p className="font-semibold">Supabase connection fell back to browser demo mode</p>
+                <p className="mt-0.5">{backendError}</p>
+              </div>
+            </div>
+          )}
           {children}
         </motion.main>
       </div>

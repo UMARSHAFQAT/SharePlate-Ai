@@ -1,18 +1,22 @@
 /**
- * In-browser demo store.
+ * Reactive client store.
  *
- * Holds the demo dataset in memory, persists it to localStorage and notifies
- * React subscribers. It is the ONLY module that knows data lives locally —
- * the service functions in this folder wrap it with async contracts that can
- * later be pointed at real API routes.
+ * On browser startup it hydrates from `/api/state` (Supabase / PostgreSQL).
+ * If Supabase environment variables are not configured yet (`503`), it falls
+ * back gracefully to the in-browser localStorage demo dataset so the prototype
+ * stays usable before `.env.local` is filled in.
  */
 import { z } from "zod";
 import { STATE_VERSION, STORAGE_KEY } from "../constants";
 import { DEFAULT_PREFERENCES, DEMO_PROFILE, SEED_NGOS, buildSeedDonations } from "../mock-data";
 import type { DemoProfile, Donation, NGO, Preferences } from "../types";
 
+export type BackendMode = "loading" | "supabase" | "demo";
+
 export interface DemoState {
   ready: boolean;
+  backend: BackendMode;
+  backendError?: string;
   version: number;
   seededAt: number;
   donations: Donation[];
@@ -26,6 +30,7 @@ type Listener = () => void;
 
 const SERVER_STATE: DemoState = {
   ready: false,
+  backend: "loading",
   version: STATE_VERSION,
   seededAt: 0,
   donations: [],
@@ -35,7 +40,6 @@ const SERVER_STATE: DemoState = {
   readNotificationIds: [],
 };
 
-/** Shallow structural validation of persisted data; anything invalid is discarded. */
 const persistedSchema = z.object({
   version: z.literal(STATE_VERSION),
   seededAt: z.number(),
@@ -68,9 +72,11 @@ const persistedSchema = z.object({
   readNotificationIds: z.array(z.string()),
 });
 
-function seedState(now = Date.now()): DemoState {
+function seedLocalState(now = Date.now(), backendError?: string): DemoState {
   return {
     ready: true,
+    backend: "demo",
+    backendError,
     version: STATE_VERSION,
     seededAt: now,
     donations: buildSeedDonations(now),
@@ -84,17 +90,13 @@ function seedState(now = Date.now()): DemoState {
 const shift = (iso: string | undefined, delta: number) =>
   iso ? new Date(new Date(iso).getTime() + delta).toISOString() : iso;
 
-/**
- * When a persisted demo is older than a few hours, move every timestamp
- * forward so urgent donations stay urgent instead of silently expiring.
- */
-function rebase(state: DemoState, now: number): DemoState {
-  const delta = now - state.seededAt;
-  if (delta < 6 * 36e5) return state;
+function rebase(target: DemoState, now: number): DemoState {
+  const delta = now - target.seededAt;
+  if (delta < 6 * 36e5) return target;
   return {
-    ...state,
+    ...target,
     seededAt: now,
-    donations: state.donations.map((d) => ({
+    donations: target.donations.map((d) => ({
       ...d,
       createdAt: shift(d.createdAt, delta)!,
       expiresAt: shift(d.expiresAt, delta)!,
@@ -109,45 +111,111 @@ function rebase(state: DemoState, now: number): DemoState {
   };
 }
 
-function load(): DemoState {
+function loadLocal(backendError?: string): DemoState {
   if (typeof window === "undefined") return SERVER_STATE;
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return persist(seedState());
+    if (!raw) return persistLocal(seedLocalState(Date.now(), backendError));
     const parsed = persistedSchema.safeParse(JSON.parse(raw));
-    if (!parsed.success) return persist(seedState());
+    if (!parsed.success) return persistLocal(seedLocalState(Date.now(), backendError));
     const restored = {
-      ...(parsed.data as unknown as Omit<DemoState, "ready">),
+      ...(parsed.data as unknown as Omit<DemoState, "ready" | "backend">),
       preferences: {
         notifications: { ...DEFAULT_PREFERENCES.notifications, ...parsed.data.preferences.notifications },
         display: { ...DEFAULT_PREFERENCES.display, ...parsed.data.preferences.display },
         business: { ...DEFAULT_PREFERENCES.business, ...parsed.data.preferences.business },
       },
       ready: true,
+      backend: "demo",
+      backendError,
     } as DemoState;
     return rebase(restored, Date.now());
   } catch {
-    return seedState();
+    return seedLocalState(Date.now(), backendError);
   }
 }
 
-function persist(next: DemoState): DemoState {
+function persistLocal(next: DemoState): DemoState {
   if (typeof window === "undefined") return next;
   try {
-    const { ready: _ready, ...rest } = next;
+    const { ready: _ready, backend: _backend, backendError: _err, ...rest } = next;
     void _ready;
+    void _backend;
+    void _err;
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(rest));
   } catch {
-    // Storage full or unavailable (e.g. private mode). The demo keeps working in memory.
+    // Storage unavailable (e.g. private mode).
   }
   return next;
 }
 
 let state: DemoState | null = null;
+let hydrationPromise: Promise<void> | null = null;
 const listeners = new Set<Listener>();
 
+function emit() {
+  listeners.forEach((l) => l());
+}
+
+async function hydrateFromServer(): Promise<void> {
+  if (typeof window === "undefined") return;
+  try {
+    const res = await fetch("/api/state", { cache: "no-store" });
+    const json = (await res.json().catch(() => null)) as
+      | {
+          ok: true;
+          data: {
+            mode: "supabase";
+            donations: Donation[];
+            ngos: NGO[];
+            profile: DemoProfile;
+            preferences: Preferences;
+            readNotificationIds: string[];
+          };
+        }
+      | { ok: false; error: string; code?: string }
+      | null;
+
+    if (res.ok && json?.ok) {
+      state = {
+        ready: true,
+        backend: "supabase",
+        backendError: undefined,
+        version: STATE_VERSION,
+        seededAt: Date.now(),
+        donations: json.data.donations,
+        ngos: json.data.ngos,
+        profile: json.data.profile,
+        preferences: json.data.preferences,
+        readNotificationIds: json.data.readNotificationIds,
+      };
+      emit();
+      return;
+    }
+
+    if (res.status === 503 && json && !json.ok && json.code === "SUPABASE_NOT_CONFIGURED") {
+      state = loadLocal();
+      emit();
+      return;
+    }
+
+    const errMsg = json && !json.ok ? json.error : `Database connection returned HTTP ${res.status}.`;
+    state = loadLocal(errMsg);
+    emit();
+  } catch (err) {
+    state = loadLocal(err instanceof Error ? err.message : "Could not reach backend API.");
+    emit();
+  }
+}
+
 function ensure(): DemoState {
-  if (!state) state = load();
+  if (typeof window === "undefined") return SERVER_STATE;
+  if (!state) {
+    state = { ...SERVER_STATE };
+  }
+  if (!hydrationPromise) {
+    hydrationPromise = hydrateFromServer();
+  }
   return state;
 }
 
@@ -158,11 +226,19 @@ export const demoStore = {
   getServerSnapshot(): DemoState {
     return SERVER_STATE;
   },
+  isRemote(): boolean {
+    return ensure().backend === "supabase";
+  },
+  async readyPromise(): Promise<DemoState> {
+    ensure();
+    if (hydrationPromise) await hydrationPromise;
+    return ensure();
+  },
   subscribe(listener: Listener) {
     listeners.add(listener);
     const onStorage = (event: StorageEvent) => {
-      if (event.key === STORAGE_KEY) {
-        state = load();
+      if (event.key === STORAGE_KEY && state?.backend === "demo") {
+        state = loadLocal(state.backendError);
         listener();
       }
     };
@@ -173,11 +249,43 @@ export const demoStore = {
     };
   },
   update(updater: (current: DemoState) => DemoState) {
-    state = persist(updater(ensure()));
-    listeners.forEach((l) => l());
+    const current = ensure();
+    const next = updater(current);
+    state = next.backend === "demo" ? persistLocal(next) : next;
+    emit();
+  },
+  replaceDonation(updated: Donation) {
+    const current = ensure();
+    const exists = current.donations.some((d) => d.id === updated.id);
+    const donations = exists
+      ? current.donations.map((d) => (d.id === updated.id ? updated : d))
+      : [updated, ...current.donations];
+    state = { ...current, donations };
+    emit();
+  },
+  setServerSnapshot(data: {
+    donations?: Donation[];
+    ngos?: NGO[];
+    profile?: DemoProfile;
+    preferences?: Preferences;
+    readNotificationIds?: string[];
+  }) {
+    const current = ensure();
+    state = {
+      ...current,
+      ready: true,
+      backend: "supabase",
+      backendError: undefined,
+      ...data,
+    };
+    emit();
+  },
+  async refreshFromServer() {
+    hydrationPromise = hydrateFromServer();
+    await hydrationPromise;
   },
   reset() {
-    state = persist(seedState());
-    listeners.forEach((l) => l());
+    state = persistLocal(seedLocalState());
+    emit();
   },
 };

@@ -56,9 +56,13 @@ function SettingsContent() {
     setError(next);
     if (Object.keys(next).length) return;
     setSaving(true);
-    await updateProfile(draft);
+    const res = await updateProfile(draft);
     setSaving(false);
-    toast({ title: "Profile saved", description: "Changes are stored locally for this demo." });
+    if (!res.ok) {
+      toast({ title: "Couldn't save profile", description: res.error, variant: "error" });
+      return;
+    }
+    toast({ title: "Profile saved", description: "Changes have been saved." });
   };
 
   return (

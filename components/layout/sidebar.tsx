@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowUpRight, FlaskConical } from "lucide-react";
+import { ArrowUpRight, Database, FlaskConical } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Logo } from "@/components/ui/logo";
@@ -11,7 +11,7 @@ import { DASHBOARD_NAV, SETTINGS_NAV, isActive, type NavItem } from "./nav-confi
 
 export function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
   const pathname = usePathname();
-  const { donations, ready } = useDemoState();
+  const { donations, ready, backend } = useDemoState();
   const now = useNow(60_000);
   const donationCount = donations.filter((d) => donationOpen(d, now) && getInventory(d).donationAvailable > 0).length;
   const saleCount = donations.filter((d) => saleOpen(d, now) && getInventory(d).saleAvailable > 0).length;
@@ -40,12 +40,25 @@ export function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
       </nav>
       <div className="p-3">
         <div className="rounded-3xl bg-white/10 p-4">
-          <p className="flex items-center gap-2 text-[13px] font-semibold text-white">
-            <FlaskConical className="size-4 text-lime" aria-hidden /> Demo mode
-          </p>
-          <p className="mt-1 text-xs leading-relaxed text-white/65">
-            Sample data only. Changes are saved in this browser and can be reset from Settings.
-          </p>
+          {backend === "supabase" ? (
+            <>
+              <p className="flex items-center gap-2 text-[13px] font-semibold text-white">
+                <Database className="size-4 text-lime" aria-hidden /> Supabase connected
+              </p>
+              <p className="mt-1 text-xs leading-relaxed text-white/65">
+                Listings, reservations and NGO claims are persisted in PostgreSQL. Reset sample data anytime in Settings.
+              </p>
+            </>
+          ) : (
+            <>
+              <p className="flex items-center gap-2 text-[13px] font-semibold text-white">
+                <FlaskConical className="size-4 text-lime" aria-hidden /> Demo mode
+              </p>
+              <p className="mt-1 text-xs leading-relaxed text-white/65">
+                Sample data only. Changes are saved in this browser and can be reset from Settings.
+              </p>
+            </>
+          )}
           <Link
             href="/"
             onClick={onNavigate}

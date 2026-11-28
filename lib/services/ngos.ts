@@ -1,5 +1,5 @@
 /**
- * NGO + rescue-coordinator service. Mirrors the shape a backend would expose.
+ * NGO + rescue-coordinator service. Mirrors the shape a backend exposes.
  */
 import { OPEN_CLAIM } from "../constants";
 import { matchableQuantity, rankCandidates } from "../matching";
@@ -7,13 +7,23 @@ import type { Donation, MatchResult, NGO, ServiceResult } from "../types";
 import { sleep, toMeals } from "../utils";
 import { demoStore } from "./demo-store";
 import { offerDonation } from "./donations";
+import { apiRequest } from "./http";
 
 export async function getNGOs(): Promise<NGO[]> {
+  await demoStore.readyPromise();
+  if (demoStore.isRemote()) {
+    const res = await apiRequest<NGO[]>("/api/ngos");
+    if (res.ok) {
+      demoStore.setServerSnapshot({ ngos: res.data });
+      return res.data;
+    }
+  }
   return demoStore.getSnapshot().ngos;
 }
 
 export async function getNGOById(id: string): Promise<NGO | null> {
-  return demoStore.getSnapshot().ngos.find((n) => n.id === id) ?? null;
+  const ngos = await getNGOs();
+  return ngos.find((n) => n.id === id) ?? null;
 }
 
 /** Meals currently committed to each NGO through open claims (offered, accepted or in transit). */
@@ -35,10 +45,14 @@ export function declinedNgoIds(donation: Donation) {
 
 /**
  * Ranks candidate NGOs for the open DONATION portion of a batch (never the sale
- * portion). In a later phase this becomes a call to a backend endpoint (which
- * may use an AI service); the result shape is stable.
+ * portion). Calls `/api/listings/:id/matches` when connected to Supabase.
  */
 export async function getMatchCandidates(donationId: string): Promise<ServiceResult<MatchResult>> {
+  await demoStore.readyPromise();
+  if (demoStore.isRemote()) {
+    return apiRequest<MatchResult>(`/api/listings/${encodeURIComponent(donationId)}/matches`);
+  }
+
   await sleep(900);
   const { donations, ngos } = demoStore.getSnapshot();
   const donation = donations.find((d) => d.id === donationId);
@@ -51,7 +65,6 @@ export async function getMatchCandidates(donationId: string): Promise<ServiceRes
     data: {
       donationId,
       quantity,
-      // NGOs already holding an open claim on this batch are not re-offered.
       candidates: rankCandidates(
         donation,
         ngos.filter((n) => !busy.includes(n.id)),
@@ -65,5 +78,14 @@ export async function getMatchCandidates(donationId: string): Promise<ServiceRes
 
 /** Sends a donation offer to the recommended NGO; the NGO then accepts or declines. */
 export async function confirmMatch(donationId: string, ngoId: string, quantity: number, score: number) {
+  await demoStore.readyPromise();
+  if (demoStore.isRemote()) {
+    const res = await apiRequest<Donation>(`/api/listings/${encodeURIComponent(donationId)}/matches/confirm`, {
+      method: "POST",
+      body: JSON.stringify({ ngoId, quantity, score }),
+    });
+    if (res.ok) demoStore.replaceDonation(res.data);
+    return res;
+  }
   return offerDonation(donationId, ngoId, quantity, score);
 }

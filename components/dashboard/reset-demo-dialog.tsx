@@ -2,6 +2,7 @@
 
 import { RotateCcw } from "lucide-react";
 import { useRouter } from "next/navigation";
+import { useState } from "react";
 import { ConfirmDialog } from "@/components/ui/dialog";
 import { useToast } from "@/components/ui/toast";
 import { resetDemoData } from "@/lib/services/donations";
@@ -9,12 +10,15 @@ import { resetDemoData } from "@/lib/services/donations";
 export function ResetDemoDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const toast = useToast();
   const router = useRouter();
+  const [loading, setLoading] = useState(false);
+
   return (
     <ConfirmDialog
       open={open}
       onClose={onClose}
+      loading={loading}
       title="Reset demo data?"
-      description="This restores the original sample donations, organizations, profile and preferences. Anything you created or changed in this browser will be removed."
+      description="This restores the original sample donations, organizations, profile and preferences. Anything you created or changed will be removed."
       confirmLabel="Reset demo"
       tone="danger"
       icon={
@@ -22,8 +26,14 @@ export function ResetDemoDialog({ open, onClose }: { open: boolean; onClose: () 
           <RotateCcw className="size-5" aria-hidden />
         </span>
       }
-      onConfirm={() => {
-        resetDemoData();
+      onConfirm={async () => {
+        setLoading(true);
+        const res = await resetDemoData();
+        setLoading(false);
+        if (!res.ok) {
+          toast({ title: "Reset failed", description: res.error, variant: "error" });
+          return;
+        }
         onClose();
         router.push("/dashboard");
         toast({ title: "Demo data reset", description: "The original sample dataset has been restored." });
