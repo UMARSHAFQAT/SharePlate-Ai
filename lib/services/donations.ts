@@ -65,7 +65,7 @@ export async function getDonationById(id: string): Promise<Donation | null> {
   if (demoStore.isRemote()) {
     const res = await apiRequest<Donation>(`/api/listings/${encodeURIComponent(id)}`);
     if (res.ok) {
-      demoStore.replaceDonation(res.data);
+      demoStore.replaceDonation(res.data, { broadcast: false });
       return res.data;
     }
     return null;
@@ -563,9 +563,10 @@ export async function resetDemoData(): Promise<ServiceResult<void>> {
       profile: import("../types").DemoProfile;
       preferences: import("../types").Preferences;
       readNotificationIds: string[];
+      revision?: string;
     }>("/api/demo/reset", { method: "POST" });
     if (!res.ok) return res;
-    demoStore.setServerSnapshot(res.data);
+    demoStore.setServerSnapshot(res.data, { broadcast: true });
     return { ok: true, data: undefined };
   }
   demoStore.reset();

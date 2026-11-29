@@ -180,6 +180,7 @@ export interface PersistedAppState {
   profile: DemoProfile;
   preferences: Preferences;
   readNotificationIds: string[];
+  revision: string;
 }
 
 function mapNgo(row: NgoRow): NGO {
@@ -458,14 +459,46 @@ export async function getProfileState() {
   };
 }
 
+export async function getStateVersion(): Promise<string> {
+  const res = await query<{ version: string }>(`
+    select md5(concat_ws('|',
+      coalesce((select count(*)::text || ':' || coalesce(max(created_at)::text, '') from public.listings), ''),
+      coalesce((select string_agg(
+        concat_ws(':', id, title, description, category, mode, quantity::text, sale_quantity::text, donation_quantity::text,
+          coalesce(original_price::text, ''), coalesce(discounted_price::text, ''), coalesce(pickup_deadline::text, ''),
+          coalesce(prepared_at::text, ''), expires_at::text, storage, pickup_address, pickup_area,
+          coalesce(pickup_instructions, ''), donor_contact_name, donor_contact_phone, coalesce(donor_contact_email, ''),
+          coalesce(photo_url, ''), draft::text, coalesce(cancelled_at::text, ''), coalesce(safety_declared_at::text, '')),
+        ',' order by id
+      ) from public.listings), ''),
+      coalesce((select count(*)::text || ':' || coalesce(max(created_at)::text, '') from public.ngos), ''),
+      coalesce((select count(*)::text || ':' || coalesce(max(updated_at)::text, '') from public.donation_claims), ''),
+      coalesce((select count(*)::text || ':' || coalesce(max(updated_at)::text, '') from public.reservations), ''),
+      coalesce((select count(*)::text || ':' || coalesce(max(created_at)::text, '') from public.listing_events), ''),
+      coalesce((select string_agg(
+        concat_ws(':', id, updated_at::text, coalesce(array_length(read_notification_ids, 1)::text, '0'), preferences::text),
+        ',' order by id
+      ) from public.profiles), ''),
+      coalesce((select string_agg(concat_ws(':', id, name, type, area, address), ',' order by id) from public.organizations), '')
+    )) as version
+  `);
+  return res.rows[0]?.version ?? "0";
+}
+
 export async function getFullState(): Promise<PersistedAppState> {
-  const [donations, ngos, profileBundle] = await Promise.all([getListings(), getNgos(), getProfileState()]);
+  const [donations, ngos, profileBundle, revision] = await Promise.all([
+    getListings(),
+    getNgos(),
+    getProfileState(),
+    getStateVersion(),
+  ]);
   return {
     donations,
     ngos,
     profile: profileBundle.profile,
     preferences: profileBundle.preferences,
     readNotificationIds: profileBundle.readNotificationIds,
+    revision,
   };
 }
 

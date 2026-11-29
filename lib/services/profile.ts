@@ -23,7 +23,7 @@ function syncPreferencesPatch(patch: {
     method: "PATCH",
     body: JSON.stringify(patch),
   }).then((res) => {
-    if (res.ok) demoStore.setServerSnapshot(res.data);
+    if (res.ok) demoStore.setServerSnapshot(res.data, { broadcast: true });
   });
 }
 
@@ -39,7 +39,7 @@ export async function updateProfile(
       body: JSON.stringify({ profile: patch }),
     });
     if (res.ok) {
-      demoStore.setServerSnapshot(res.data);
+      demoStore.setServerSnapshot(res.data, { broadcast: true });
       return { ok: true as const };
     }
     return { ok: false as const, error: res.error };

@@ -6,6 +6,6 @@ export const dynamic = "force-dynamic";
 export async function GET() {
   return withSupabase(async () => {
     const state = await getFullState();
-    return apiOk({ mode: "supabase" as const, ...state });
+    return apiOk({ mode: "supabase" as const, ...state }, 200, { "Cache-Control": "no-store" });
   });
 }

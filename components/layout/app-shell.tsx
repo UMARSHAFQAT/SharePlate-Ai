@@ -1,13 +1,14 @@
 "use client";
 
 import { AnimatePresence, motion } from "motion/react";
-import { Database, FlaskConical, Menu, TriangleAlert, X } from "lucide-react";
+import { FlaskConical, Menu, TriangleAlert, X } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import { LogoMark } from "@/components/ui/logo";
 import { useDemoState } from "@/lib/hooks";
 import { GlobalSearch } from "./global-search";
+import { LiveSyncBadge, LiveSyncBridge } from "./live-sync";
 import { pageTitle } from "./nav-config";
 import { SidebarContent } from "./sidebar";
 import { NotificationsMenu, ProfileMenu } from "./topbar-menus";
@@ -30,6 +31,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="min-h-dvh overflow-x-clip bg-ivory">
+      <LiveSyncBridge />
       <a href="#content" className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[200] focus:rounded-lg focus:bg-white focus:px-4 focus:py-2 focus:shadow-pop">
         Skip to content
       </a>
@@ -94,9 +96,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <p className="truncate font-display text-[15px] font-bold">{pageTitle(pathname)}</p>
             </div>
             {backend === "supabase" ? (
-              <span className="hidden items-center gap-1 rounded-full bg-mint px-2.5 py-1 text-[11px] font-bold text-emerald-dark md:inline-flex">
-                <Database className="size-3" aria-hidden /> Supabase DB
-              </span>
+              <LiveSyncBadge />
             ) : backend === "demo" ? (
               <span className="hidden items-center gap-1 rounded-full bg-coral-soft px-2.5 py-1 text-[11px] font-bold text-coral-dark md:inline-flex">
                 <FlaskConical className="size-3" aria-hidden /> Demo mode

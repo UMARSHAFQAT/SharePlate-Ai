@@ -3,8 +3,8 @@ import type { ZodType } from "zod";
 import type { ServiceResult } from "@/lib/types";
 import { isDbConfigured } from "./db";
 
-export function apiOk<T>(data: T, status = 200) {
-  return NextResponse.json({ ok: true, data }, { status });
+export function apiOk<T>(data: T, status = 200, headers?: HeadersInit) {
+  return NextResponse.json({ ok: true, data }, { status, headers });
 }
 
 export function apiError(error: string, status = 400, code?: string) {
