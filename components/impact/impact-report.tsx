@@ -1,15 +1,17 @@
 "use client";
 
-import { Banknote, CheckCircle2, Clock, Download, FlaskConical, HandHeart, Info, Leaf, PackageCheck, Percent, ShoppingBag, Store, Target, Truck, Utensils, XCircle } from "lucide-react";
+import { Banknote, CheckCircle2, ChevronDown, Clock, Download, FileSpreadsheet, FlaskConical, HandHeart, Info, Leaf, PackageCheck, Percent, Printer, ShoppingBag, Store, Target, Truck, Utensils, XCircle } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { MetricCard, MetricSkeletons, PageHeader } from "@/components/dashboard/page-header";
 import { DemoBadge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/field";
+import { Popover } from "@/components/ui/popover";
 import { Panel, PanelHeader, SegmentedControl } from "@/components/ui/primitives";
 import { useToast } from "@/components/ui/toast";
 import { CATEGORY_META, CHANNEL_COLORS, COMMISSION_OPTIONS, KG_PER_MEAL, LISTING_STATUS_META, RESERVATION_META } from "@/lib/constants";
+import { buildImpactReportCsv, impactExportFilename } from "@/lib/export";
 import { useDemoState, useNow } from "@/lib/hooks";
 import { type ImpactScope, categoryBreakdown, channelSplit, computeCharity, computeCommercial, computeImpact, scoped, weeklyActivity } from "@/lib/impact";
 import { listingStatus } from "@/lib/inventory";
@@ -26,12 +28,65 @@ const tooltipStyle = {
 };
 
 
+function triggerDownload(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function filenameFromDisposition(header: string | null, fallback: string) {
+  const match = header?.match(/filename="?([^";]+)"?/i);
+  return match?.[1] || fallback;
+}
+
 export function ImpactReport() {
-  const { ready, donations, ngos, preferences } = useDemoState();
+  const { ready, backend, donations, ngos, profile, preferences } = useDemoState();
   const rate = preferences.business.commissionRate;
   const now = useNow(60_000);
   const toast = useToast();
   const [scope, setScope] = useState<ImpactScope>("network");
+  const [exporting, setExporting] = useState(false);
+
+  const exportCsv = async () => {
+    setExporting(true);
+    try {
+      const fallbackName = impactExportFilename(scope);
+      if (backend === "supabase") {
+        const res = await fetch(`/api/impact/export?scope=${encodeURIComponent(scope)}&rate=${encodeURIComponent(String(rate))}`, {
+          cache: "no-store",
+        });
+        if (!res.ok) {
+          const errJson = (await res.json().catch(() => null)) as { error?: string } | null;
+          throw new Error(errJson?.error ?? `Export failed (${res.status}).`);
+        }
+        const blob = await res.blob();
+        const filename = filenameFromDisposition(res.headers.get("content-disposition"), fallbackName);
+        triggerDownload(blob, filename);
+        toast({ title: "CSV report downloaded", description: `${filename} generated from live database.`, variant: "success" });
+      } else {
+        const csv = buildImpactReportCsv({ donations, ngos, profile, commissionRate: rate, scope });
+        triggerDownload(new Blob([csv], { type: "text/csv;charset=utf-8;" }), fallbackName);
+        toast({ title: "CSV report downloaded", description: `${fallbackName} saved.`, variant: "success" });
+      }
+    } catch (err) {
+      toast({
+        title: "Couldn't export report",
+        description: err instanceof Error ? err.message : "Unexpected error while exporting CSV.",
+        variant: "error",
+      });
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const printReport = () => {
+    window.requestAnimationFrame(() => window.print());
+  };
 
   const metrics = useMemo(() => computeImpact(donations, ngos, scope), [donations, ngos, scope]);
   const weeks = useMemo(() => weeklyActivity(donations, scope, now), [donations, scope, now]);
@@ -60,11 +115,11 @@ export function ImpactReport() {
   return (
     <>
       <PageHeader
-        eyebrow={<DemoBadge label="Demo data · illustrative only" />}
+        eyebrow={<DemoBadge label={backend === "supabase" ? "Live database report" : "Demo data · illustrative only"} />}
         title="Impact & Revenue"
         description="Both sides of every batch: revenue recovered from discounted sales, and food handed to NGOs for free."
         actions={
-          <>
+          <div className="flex flex-wrap items-center gap-2 print:hidden">
             <SegmentedControl
               label="Report scope"
               value={scope}
@@ -74,15 +129,60 @@ export function ImpactReport() {
                 { value: "account", label: "My organization" },
               ]}
             />
-            <Button
-              variant="secondary"
-              onClick={() => toast({ title: "Export unavailable in demo", description: "PDF and CSV exports arrive with the backend phase.", variant: "info" })}
+            <Popover
+              role="menu"
+              label="Export report"
+              className="w-64 p-1.5"
+              trigger={({ toggle, ...aria }) => (
+                <Button variant="secondary" onClick={toggle} loading={exporting} disabled={!ready} {...aria}>
+                  <Download aria-hidden /> Export <ChevronDown className="size-3.5 text-muted" aria-hidden />
+                </Button>
+              )}
             >
-              <Download aria-hidden /> Export
-            </Button>
-          </>
+              {(close) => (
+                <>
+                  <button
+                    role="menuitem"
+                    type="button"
+                    disabled={exporting}
+                    onClick={() => {
+                      close();
+                      void exportCsv();
+                    }}
+                    className="flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left transition hover:bg-sand focus:bg-sand focus:outline-none"
+                  >
+                    <FileSpreadsheet className="mt-0.5 size-4 shrink-0 text-emerald" aria-hidden />
+                    <span>
+                      <span className="block text-sm font-semibold text-ink">Download CSV report</span>
+                      <span className="block text-xs text-muted">Sales, commissions, NGO claims &amp; batches</span>
+                    </span>
+                  </button>
+                  <button
+                    role="menuitem"
+                    type="button"
+                    onClick={() => {
+                      close();
+                      printReport();
+                    }}
+                    className="flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left transition hover:bg-sand focus:bg-sand focus:outline-none"
+                  >
+                    <Printer className="mt-0.5 size-4 shrink-0 text-forest" aria-hidden />
+                    <span>
+                      <span className="block text-sm font-semibold text-ink">Print / Save as PDF</span>
+                      <span className="block text-xs text-muted">Clean printable summary &amp; charts</span>
+                    </span>
+                  </button>
+                </>
+              )}
+            </Popover>
+          </div>
         }
       />
+
+      <p className="mb-4 hidden text-xs text-muted print:block">
+        Scope: {scope === "account" ? profile.organization.name : "Network (all organizations)"} · Commission: {Math.round(rate * 100)}% · Generated{" "}
+        {new Date(now).toLocaleString()}
+      </p>
 
       <div className="mb-6 flex gap-3 rounded-xl border border-line bg-white px-4 py-3 text-[13px] text-muted">
         <FlaskConical className="mt-0.5 size-4 shrink-0 text-emerald" aria-hidden />

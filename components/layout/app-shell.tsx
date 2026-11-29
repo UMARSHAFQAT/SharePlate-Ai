@@ -35,7 +35,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       </a>
 
       {/* Desktop sidebar */}
-      <aside className="fixed inset-y-0 left-0 z-40 hidden w-64 bg-forest lg:block">
+      <aside className="fixed inset-y-0 left-0 z-40 hidden w-64 bg-forest lg:block print:hidden">
         <SidebarContent />
       </aside>
 
@@ -75,8 +75,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         )}
       </AnimatePresence>
 
-      <div className="lg:pl-64">
-        <header className="sticky top-0 z-30 border-b border-line bg-ivory/85 backdrop-blur-xl">
+      <div className="lg:pl-64 print:pl-0">
+        <header className="sticky top-0 z-30 border-b border-line bg-ivory/85 backdrop-blur-xl print:hidden">
           <div className="flex h-16 items-center gap-3 px-4 sm:px-6 lg:px-8">
             <button
               type="button"
@@ -115,7 +115,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           initial={{ opacity: 0, y: 18, scale: 0.995 }}
           animate={{ opacity: 1, y: 0, scale: 1 }}
           transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
-          className="mx-auto w-full max-w-[1400px] px-4 pb-16 pt-6 sm:px-6 sm:pt-8 lg:px-8"
+          className="mx-auto w-full max-w-[1400px] px-4 pb-16 pt-6 sm:px-6 sm:pt-8 lg:px-8 print:px-0 print:py-0"
         >
           {backendError && (
             <div className="mb-6 flex items-start gap-3 rounded-xl border border-warning/40 bg-warning-soft/75 px-4 py-3 text-[13px] text-warning-ink">
