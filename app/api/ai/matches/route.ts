@@ -4,6 +4,7 @@ import { apiOk, parseJsonBody } from "@/lib/server/api";
 import { aiModel, isAiConfigured, reviewMatchesWithAi } from "@/lib/server/ai-coordinator";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 /** Whether the AI layer is available (used by the UI badge). */
 export async function GET() {
