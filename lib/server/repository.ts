@@ -1,6 +1,9 @@
-import { MAX_RESERVATION_PER_ORDER, OPEN_CLAIM } from "@/lib/constants";
+import { MAX_RESERVATION_PER_ORDER, OPEN_CLAIM, PICKUP_HOLD_MINUTES } from "@/lib/constants";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
 import { isExpired, reservationCode } from "@/lib/inventory";
-import { resolveLahoreCoords } from "@/lib/locations";
+import { ROLE_LABEL, type Viewer } from "@/lib/auth";
+import { LAHORE_CENTER, resolveLahoreCoords } from "@/lib/locations";
 import { matchableQuantity, rankCandidates } from "@/lib/matching";
 import { DEFAULT_PREFERENCES, DEMO_PROFILE, SEED_NGOS, buildSeedDonations } from "@/lib/mock-data";
 import type {
@@ -26,6 +29,7 @@ import type {
 } from "@/lib/types";
 import { createId, initials, toMeals } from "@/lib/utils";
 import { checkAllocation } from "@/lib/validation";
+import { getViewer } from "./auth";
 import { query, withTransaction } from "./db";
 
 const DEMO_PROFILE_ID = "demo-user";
@@ -108,6 +112,7 @@ interface ReservationRow {
   code: string;
   customer_name: string;
   customer_phone: string | null;
+  customer_user_id?: string | null;
   quantity: number;
   unit_price: number | string;
   status: ReservationStatus;
@@ -232,6 +237,7 @@ function mapListing(row: ListingRow, reservations: ReservationRow[], claims: Cla
     code: r.code,
     customerName: r.customer_name,
     customerPhone: r.customer_phone ?? undefined,
+    customerUserId: r.customer_user_id ?? undefined,
     quantity: Number(r.quantity),
     unitPrice: Number(r.unit_price),
     status: r.status,
@@ -319,25 +325,63 @@ function mergePreferences(raw: Partial<Preferences> | null | undefined): Prefere
   };
 }
 
+/** The signed-in viewer, or null outside a request (scripts) or when signed out. */
+async function currentViewer(): Promise<Viewer | null> {
+  try {
+    return await getViewer();
+  } catch {
+    return null;
+  }
+}
+
+/** Orders not collected within the hold (or once pickup closes) release their portions back to sale. */
+async function releaseStaleHolds() {
+  await query(
+    `update public.reservations r set status = 'cancelled', updated_at = now()
+     from public.listings l
+     where r.listing_id = l.id and r.status = 'reserved'
+       and (r.created_at < now() - make_interval(mins => $1) or least(coalesce(l.pickup_deadline, l.expires_at), l.expires_at) < now())`,
+    [PICKUP_HOLD_MINUTES],
+  );
+}
+
 async function fetchListings(listingId?: string): Promise<Donation[]> {
+  await releaseStaleHolds();
+  const viewer = await currentViewer();
   const filter = listingId ? "where listing_id = $1" : "";
   const listFilter = listingId ? "where id = $1" : "";
   const params = listingId ? [listingId] : [];
 
-  const [listingsRes, resRes, claimsRes, eventsRes] = await Promise.all([
+  const [listingsRes, resRes, claimsRes, eventsRes, hiddenOrgs] = await Promise.all([
     query<ListingRow>(`select * from public.listings ${listFilter} order by created_at desc`, params),
     query<ReservationRow>(`select * from public.reservations ${filter} order by created_at asc`, params),
     query<ClaimRow>(`select * from public.donation_claims ${filter} order by created_at asc`, params),
     query<EventRow>(`select * from public.listing_events ${filter} order by created_at asc`, params),
+    // Listings from businesses that are not approved stay hidden from customers and NGOs.
+    query<{ id: string }>("select id from public.organizations where approval_status <> 'approved'"),
   ]);
+  const hidden = new Set(hiddenOrgs.rows.map((r) => r.id));
 
   const resByListing = groupByListing(resRes.rows);
   const claimsByListing = groupByListing(claimsRes.rows);
   const eventsByListing = groupByListing(eventsRes.rows);
 
-  return listingsRes.rows.map((row) =>
-    mapListing(row, resByListing.get(row.id) ?? [], claimsByListing.get(row.id) ?? [], eventsByListing.get(row.id) ?? []),
+  const visibleRows = listingsRes.rows.filter(
+    (row) => !hidden.has(row.organization_id) || !viewer || viewer.role === "admin" || (viewer.role === "business" && viewer.organizationId === row.organization_id),
   );
+
+  return visibleRows.map((row) => {
+    const listing = mapListing(row, resByListing.get(row.id) ?? [], claimsByListing.get(row.id) ?? [], eventsByListing.get(row.id) ?? []);
+    // With accounts, "your listing" means listings of the signed-in business.
+    if (viewer) listing.ownedByCurrentUser = viewer.role === "business" && row.organization_id === viewer.organizationId;
+    // Customers and NGOs never see other people's contact details.
+    if (viewer && (viewer.role === "customer" || viewer.role === "ngo")) {
+      listing.reservations = listing.reservations.map((r) =>
+        r.customerUserId === viewer.id ? r : { ...r, customerName: "Customer", customerPhone: undefined, customerUserId: undefined, code: "••••" },
+      );
+    }
+    return listing;
+  });
 }
 
 export async function getListings(): Promise<Donation[]> {
@@ -425,20 +469,46 @@ export async function createNgo(input: CreateNgoInput): Promise<ServiceResult<NG
   return row ? { ok: true, data: mapNgo(row) } : { ok: false, error: "Could not create organization." };
 }
 
+/** Profile shown to NGO, customer and admin accounts (they have no business profile row). */
+async function accountProfileState(v: Viewer) {
+  let org: DemoProfile["organization"] = {
+    id: v.ngoId ?? "shareplate",
+    name: v.ngoName ?? (v.role === "admin" ? "SharePlate AI" : v.name),
+    type: "restaurant",
+    address: "",
+    area: "Lahore",
+    lat: LAHORE_CENTER.lat,
+    lng: LAHORE_CENTER.lng,
+  };
+  if (v.ngoId) {
+    const r = await query<{ address: string; area: string; lat: number; lng: number }>("select address, area, lat, lng from public.ngos where id = $1", [v.ngoId]);
+    if (r.rows[0]) org = { ...org, address: r.rows[0].address, area: r.rows[0].area, lat: Number(r.rows[0].lat), lng: Number(r.rows[0].lng) };
+  }
+  return {
+    profileId: null as string | null,
+    profile: { name: v.name, role: ROLE_LABEL[v.role], email: v.email, phone: v.phone, organization: org } satisfies DemoProfile,
+    preferences: mergePreferences(null),
+    readNotificationIds: [] as string[],
+  };
+}
+
 export async function getProfileState() {
+  const viewer = await currentViewer();
+  if (viewer && viewer.role !== "business") return accountProfileState(viewer);
   const res = await query<ProfileJoinedRow>(
     `select p.id, p.organization_id, p.role, p.job_title, p.name, p.email, p.phone, p.preferences, p.read_notification_ids,
             o.id as org_id, o.name as org_name, o.type as org_type, o.address as org_address, o.area as org_area, o.lat as org_lat, o.lng as org_lng
        from public.profiles p
        join public.organizations o on o.id = p.organization_id
-      where p.id = $1`,
-    [DEMO_PROFILE_ID],
+      where ${viewer?.organizationId ? "p.organization_id = $1 order by (lower(p.email) = lower($2)) desc limit 1" : "p.id = $1"}`,
+    viewer?.organizationId ? [viewer.organizationId, viewer.email] : [DEMO_PROFILE_ID],
   );
   const row = res.rows[0];
   if (!row) {
     throw new Error("Database has no tables or seed data yet. Run `npm run db:setup` first.");
   }
   return {
+    profileId: row.id as string | null,
     profile: {
       name: row.name,
       role: row.job_title,
@@ -746,7 +816,7 @@ export async function cancelListing(id: string, reason?: string): Promise<Servic
 
 export async function reserveListing(
   id: string,
-  input: { customerName: string; customerPhone?: string; quantity: number },
+  input: { customerName: string; customerPhone?: string; quantity: number; customerUserId?: string },
 ): Promise<ServiceResult<{ donation: Donation; reservation: Reservation }>> {
   const existing = await getListingById(id);
   if (!existing) return { ok: false, error: "This listing could not be found." };
@@ -763,6 +833,9 @@ export async function reserveListing(
     MAX_RESERVATION_PER_ORDER,
   ]);
   if (!res.ok) return { ok: false, error: res.error ?? "Could not reserve portions." };
+  if (input.customerUserId) {
+    await query("update public.reservations set customer_user_id = $2 where id = $1", [reservationId, input.customerUserId]);
+  }
 
   const updated = await getListingById(id);
   const reservation = updated?.reservations.find((r) => r.id === reservationId);
@@ -893,6 +966,7 @@ export async function patchProfileState(patch: {
   readNotificationIds?: string[];
 }) {
   const current = await getProfileState();
+  if (!current.profileId) return current;
 
   const nextPrefs: Preferences = {
     notifications: { ...current.preferences.notifications, ...(patch.preferences?.notifications ?? {}) },
@@ -950,7 +1024,7 @@ export async function patchProfileState(patch: {
               updated_at = now()
         where id = $1`,
       [
-        DEMO_PROFILE_ID,
+        current.profileId,
         patch.profile?.name ?? null,
         patch.profile?.role ?? null,
         patch.profile?.email ?? null,
@@ -965,6 +1039,7 @@ export async function patchProfileState(patch: {
 }
 
 export async function resetDemoDatabase(): Promise<PersistedAppState> {
+  let onSeeded: (() => Promise<void>) | undefined;
   const seedDonations = buildSeedDonations(Date.now());
 
   const orgMap = new Map<string, OrganizationRow>();
@@ -1001,9 +1076,32 @@ export async function resetDemoDatabase(): Promise<PersistedAppState> {
   }
 
   await withTransaction(async (client) => {
+    // TRUNCATE ... CASCADE also empties app_users and sessions (they reference
+    // organizations/ngos), so keep a copy and put the accounts back afterwards.
+    const savedUsers = await client.query("select coalesce(json_agg(u), '[]'::json) as rows from public.app_users u");
+    const savedSessions = await client.query("select coalesce(json_agg(s), '[]'::json) as rows from public.sessions s");
     await client.query(
       "truncate table public.listing_events, public.donation_claims, public.reservations, public.listings, public.profiles, public.ngos, public.organizations restart identity cascade",
     );
+    onSeeded = async () => {
+      await client.query(
+        `insert into public.app_users
+         select r.* from json_populate_recordset(null::public.app_users, $1::json) r
+         where (r.organization_id is null or exists (select 1 from public.organizations o where o.id = r.organization_id))
+           and (r.ngo_id is null or exists (select 1 from public.ngos n where n.id = r.ngo_id))
+         on conflict do nothing`,
+        [JSON.stringify(savedUsers.rows[0].rows)],
+      );
+      await client.query(
+        `insert into public.sessions
+         select r.* from json_populate_recordset(null::public.sessions, $1::json) r
+         where exists (select 1 from public.app_users u where u.id = r.user_id)
+         on conflict do nothing`,
+        [JSON.stringify(savedSessions.rows[0].rows)],
+      );
+      // Re-apply the idempotent auth migration: restores sample accounts, their profiles and approval columns.
+      await client.query(await readFile(path.join(process.cwd(), "supabase", "migrations", "001_auth_roles.sql"), "utf8"));
+    };
     await client.query("select setval('public.listing_id_seq', 1043, false)");
 
     for (const org of orgMap.values()) {
@@ -1085,6 +1183,7 @@ export async function resetDemoDatabase(): Promise<PersistedAppState> {
         );
       }
     }
+    await onSeeded?.();
   });
 
   return getFullState();

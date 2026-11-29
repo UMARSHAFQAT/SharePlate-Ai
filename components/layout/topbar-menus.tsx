@@ -2,12 +2,13 @@
 
 import { AlertTriangle, Bell, BellOff, CheckCheck, ChevronDown, Home, LogOut, RotateCcw, Settings, BarChart3 } from "lucide-react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 import { ResetDemoDialog } from "@/components/dashboard/reset-demo-dialog";
 import { ACTIVITY_ICON } from "@/components/ui/badge";
 import { Popover } from "@/components/ui/popover";
 import { useToast } from "@/components/ui/toast";
+import { ROLE_LABEL } from "@/lib/auth";
+import { useViewer } from "./viewer-context";
 import { useDemoState, useNow } from "@/lib/hooks";
 import { deriveNotifications } from "@/lib/notifications";
 import { markNotificationsRead } from "@/lib/services/profile";
@@ -113,9 +114,18 @@ export function NotificationsMenu() {
 
 export function ProfileMenu() {
   const { profile } = useDemoState();
-  const router = useRouter();
+  const viewer = useViewer();
   const toast = useToast();
   const [resetOpen, setResetOpen] = useState(false);
+  const name = viewer?.name ?? profile.name;
+  const orgName = viewer?.organizationName ?? viewer?.ngoName ?? (viewer ? ROLE_LABEL[viewer.role] : profile.organization.name);
+
+  const signOut = async () => {
+    await fetch("/api/auth/logout", { method: "POST" }).catch(() => null);
+    toast({ title: "Signed out", description: "See you soon.", variant: "info" });
+    // Full reload clears all in-memory account data.
+    window.location.href = "/signin";
+  };
 
   const item = "flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm text-ink/85 transition hover:bg-sand hover:text-ink focus:bg-sand focus:outline-none [&_svg]:size-4 [&_svg]:text-subtle";
 
@@ -133,10 +143,10 @@ export function ProfileMenu() {
             aria-label="Open account menu"
             className="flex h-10 items-center gap-2 rounded-lg pl-1 pr-2 transition hover:bg-white"
           >
-            <span className="grid size-8 place-items-center rounded-full bg-forest text-xs font-bold text-lime">{initials(profile.name)}</span>
+            <span className="grid size-8 place-items-center rounded-full bg-forest text-xs font-bold text-lime">{initials(name)}</span>
             <span className="hidden text-left leading-tight xl:block">
-              <span className="block text-[13px] font-semibold">{profile.name}</span>
-              <span className="block text-[11px] text-muted">{profile.organization.name}</span>
+              <span className="block text-[13px] font-semibold">{name}</span>
+              <span className="block text-[11px] text-muted">{orgName}</span>
             </span>
             <ChevronDown className="hidden size-4 text-subtle xl:block" aria-hidden />
           </button>
@@ -145,31 +155,40 @@ export function ProfileMenu() {
         {(close) => (
           <>
             <div className="px-2.5 pb-2.5 pt-2">
-              <p className="text-sm font-semibold">{profile.name}</p>
-              <p className="truncate text-xs text-muted">{profile.email}</p>
-              <p className="mt-2 inline-flex rounded-md bg-sand px-1.5 py-0.5 text-[11px] font-semibold text-muted">Demo account</p>
+              <p className="text-sm font-semibold">{name}</p>
+              <p className="truncate text-xs text-muted">{viewer?.email ?? profile.email}</p>
+              <p className="mt-2 inline-flex rounded-full bg-lime-soft px-2 py-0.5 text-[11px] font-bold text-forest">
+                {viewer ? ROLE_LABEL[viewer.role] : "Account"}
+                {orgName && viewer?.role !== "customer" && viewer?.role !== "admin" ? ` · ${orgName}` : ""}
+              </p>
             </div>
             <div className="my-1 h-px bg-line" />
-            <Link role="menuitem" href="/dashboard/settings" className={item} onClick={close}>
-              <Settings aria-hidden /> Profile & settings
-            </Link>
-            <Link role="menuitem" href="/dashboard/impact" className={item} onClick={close}>
-              <BarChart3 aria-hidden /> Impact report
-            </Link>
+            {(!viewer || viewer.role === "business") && (
+              <>
+                <Link role="menuitem" href="/dashboard/settings" className={item} onClick={close}>
+                  <Settings aria-hidden /> Profile & settings
+                </Link>
+                <Link role="menuitem" href="/dashboard/impact" className={item} onClick={close}>
+                  <BarChart3 aria-hidden /> Impact report
+                </Link>
+              </>
+            )}
             <Link role="menuitem" href="/" className={item} onClick={close}>
               <Home aria-hidden /> Back to website
             </Link>
-            <button
-              role="menuitem"
-              type="button"
-              className={item}
-              onClick={() => {
-                close();
-                setResetOpen(true);
-              }}
-            >
-              <RotateCcw aria-hidden /> Reset demo data
-            </button>
+            {viewer?.role === "admin" && (
+              <button
+                role="menuitem"
+                type="button"
+                className={item}
+                onClick={() => {
+                  close();
+                  setResetOpen(true);
+                }}
+              >
+                <RotateCcw aria-hidden /> Reset sample data
+              </button>
+            )}
             <div className="my-1 h-px bg-line" />
             <button
               role="menuitem"
@@ -177,8 +196,7 @@ export function ProfileMenu() {
               className={item}
               onClick={() => {
                 close();
-                router.push("/");
-                toast({ title: "Signed out of demo", description: "Your demo data is kept in this browser.", variant: "info" });
+                void signOut();
               }}
             >
               <LogOut aria-hidden /> Sign out

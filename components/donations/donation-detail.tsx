@@ -21,7 +21,6 @@ import {
   Rocket,
   RotateCcw,
   ShieldCheck,
-  ShoppingBag,
   Sparkles,
   Store,
   Thermometer,
@@ -188,20 +187,10 @@ export function DonationDetail({ id }: { id: string }) {
               </Button>
             </>
           )}
-          {canReserve && (
-            <Button variant="secondary" onClick={() => setReserveOpen(true)}>
-              <ShoppingBag aria-hidden /> Reserve as customer
-            </Button>
-          )}
           {canClaim && (
-            <>
-              <ButtonLink href={`/dashboard/matching?donation=${donation.id}`} variant="secondary">
-                <Sparkles aria-hidden /> Find NGO
-              </ButtonLink>
-              <Button onClick={() => setClaimOpen(true)}>
-                <Hand aria-hidden /> Accept as NGO
-              </Button>
-            </>
+            <ButtonLink href={`/dashboard/matching?donation=${donation.id}`}>
+              <Sparkles aria-hidden /> Find an NGO
+            </ButtonLink>
           )}
         </div>
       </div>
@@ -386,7 +375,6 @@ function SaleChannel({
   donation,
   now,
   canReserve,
-  onReserve,
   onAction,
 }: {
   donation: Donation;
@@ -448,12 +436,8 @@ function SaleChannel({
         ) : (
           <p className="rounded-xl border border-dashed border-line px-4 py-6 text-center text-sm text-muted">No customer reservations yet.</p>
         )}
-        {canReserve && (
-          <Button variant="secondary" size="sm" className="mt-3 w-full" onClick={onReserve}>
-            <ShoppingBag aria-hidden /> Simulate a customer reservation
-          </Button>
-        )}
-        <p className="mt-3 text-xs text-subtle">Reservations are not revenue until collected. No payment is processed in the demo.</p>
+        {canReserve && <p className="mt-3 text-xs text-muted">Customers reserve these portions from the marketplace.</p>}
+        <p className="mt-3 text-xs text-subtle">Reservations are not revenue until collected. Customers pay at pickup.</p>
       </div>
     </Panel>
   );
@@ -463,7 +447,6 @@ function DonationChannel({
   donation,
   ngoById,
   canClaim,
-  onClaim,
   onAction,
   use24h,
 }: {
@@ -535,13 +518,10 @@ function DonationChannel({
           <p className="rounded-xl border border-dashed border-line px-4 py-6 text-center text-sm text-muted">No NGO has claimed this allocation yet.</p>
         )}
         {canClaim && (
-          <div className="mt-3 grid gap-2 sm:grid-cols-2">
-            <ButtonLink href={`/dashboard/matching?donation=${donation.id}`} variant="lime" size="sm">
+          <div className="mt-3">
+            <ButtonLink href={`/dashboard/matching?donation=${donation.id}`} variant="lime" size="sm" className="w-full">
               <Sparkles aria-hidden /> Recommend an NGO
             </ButtonLink>
-            <Button variant="secondary" size="sm" onClick={onClaim}>
-              Choose NGO manually
-            </Button>
           </div>
         )}
         <p className="mt-3 text-xs text-subtle">NGOs see only this donation allocation, never the sale stock. Accepting is not completion — the NGO confirms receipt.</p>
@@ -553,15 +533,7 @@ function DonationChannel({
 function ClaimActions({ claim, onAction, donationId }: { claim: DonationClaim; onAction: (c: DonationClaim, to: ClaimStatus) => void; donationId: string }) {
   if (claim.status === "offered")
     return (
-      <div className="mt-3 flex flex-wrap gap-2 border-t border-line pt-3">
-        <span className="mr-auto self-center text-xs text-muted">Respond as the NGO (demo):</span>
-        <Button size="sm" variant="secondary" onClick={() => onAction(claim, "declined")}>
-          <XCircle aria-hidden /> Decline
-        </Button>
-        <Button size="sm" onClick={() => onAction(claim, "accepted")}>
-          <Check aria-hidden /> Accept
-        </Button>
-      </div>
+      <p className="mt-3 border-t border-line pt-3 text-xs font-medium text-warning-ink">Offer sent. Waiting for the NGO to accept or decline in their panel.</p>
     );
   if (claim.status === "accepted")
     return (
@@ -576,11 +548,7 @@ function ClaimActions({ claim, onAction, donationId }: { claim: DonationClaim; o
     );
   if (claim.status === "picked_up")
     return (
-      <div className="mt-3 flex justify-end border-t border-line pt-3">
-        <Button size="sm" onClick={() => onAction(claim, "received")}>
-          <PackageCheck aria-hidden /> Confirm receipt &amp; quantity
-        </Button>
-      </div>
+      <p className="mt-3 border-t border-line pt-3 text-xs font-medium text-muted">Handed over. The NGO confirms receipt and quantity from their panel.</p>
     );
   if (claim.status === "declined")
     return (

@@ -137,7 +137,7 @@ export function UrgencyBadge({ urgency, className }: { urgency: UrgencyLevel; cl
 }
 
 const VERIFICATION = {
-  verified: { label: "Verified (demo)", icon: BadgeCheck, cls: "bg-lime-soft text-forest ring-emerald/25" },
+  verified: { label: "Verified", icon: BadgeCheck, cls: "bg-lime-soft text-forest ring-emerald/25" },
   pending: { label: "Review pending", icon: CircleDashed, cls: "bg-warning-soft text-warning-ink ring-warning/30" },
   unverified: { label: "Not reviewed", icon: ShieldQuestion, cls: "bg-stone-100 text-stone-600 ring-stone-500/20" },
 } as const;

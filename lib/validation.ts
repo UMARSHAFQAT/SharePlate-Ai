@@ -139,7 +139,7 @@ export function checkAllocation(
 /* API request payload schemas (shared between routes and services)   */
 /* ------------------------------------------------------------------ */
 
-const donorTypes = ["restaurant", "bakery", "caterer", "grocer", "hotel", "cafe"] as const;
+const donorTypes = ["restaurant", "bakery", "caterer", "grocer", "hotel", "cafe", "wedding_hall", "event_organizer"] as const;
 
 export const createDonationPayloadSchema = z.object({
   title: z.string().trim().min(3).max(80),

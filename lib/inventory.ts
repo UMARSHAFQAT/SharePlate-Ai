@@ -5,8 +5,8 @@
  * Nothing here is stored: every figure is derived from the batch's allocations,
  * its customer reservations and its NGO claims, so all screens stay consistent.
  */
-import { ACTIVE_CLAIM, OPEN_CLAIM } from "./constants";
-import type { Donation, ListingStatus } from "./types";
+import { ACTIVE_CLAIM, OPEN_CLAIM, PICKUP_HOLD_MINUTES } from "./constants";
+import type { Donation, ListingStatus, Reservation } from "./types";
 import { toMeals } from "./utils";
 
 export interface Inventory {
@@ -78,6 +78,13 @@ export function getInventory(d: Donation): Inventory {
 
 export function isExpired(d: Donation, now = Date.now()) {
   return new Date(d.expiresAt).getTime() <= now;
+}
+
+/** Latest time a customer can collect an order: a short hold, never past the pickup window. */
+export function collectBy(r: Pick<Reservation, "createdAt">, d: Pick<Donation, "expiresAt" | "pricing">): string {
+  const hold = new Date(r.createdAt).getTime() + PICKUP_HOLD_MINUTES * 60_000;
+  const window = Math.min(new Date(d.pricing?.pickupDeadline ?? d.expiresAt).getTime(), new Date(d.expiresAt).getTime());
+  return new Date(Math.min(hold, window)).toISOString();
 }
 
 /** Customers can reserve only before the sale pickup deadline (and the safe-collection time). */

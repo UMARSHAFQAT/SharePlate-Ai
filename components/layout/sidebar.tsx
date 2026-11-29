@@ -7,7 +7,8 @@ import { Logo } from "@/components/ui/logo";
 import { useDemoState, useNow } from "@/lib/hooks";
 import { donationOpen, getInventory, saleOpen } from "@/lib/inventory";
 import { cn } from "@/lib/utils";
-import { DASHBOARD_NAV, SETTINGS_NAV, isActive, type NavItem } from "./nav-config";
+import { NAV_BY_ROLE, isActive, type NavItem } from "./nav-config";
+import { useViewer } from "./viewer-context";
 
 export function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
   const pathname = usePathname();
@@ -15,6 +16,10 @@ export function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
   const now = useNow(60_000);
   const donationCount = donations.filter((d) => donationOpen(d, now) && getInventory(d).donationAvailable > 0).length;
   const saleCount = donations.filter((d) => saleOpen(d, now) && getInventory(d).saleAvailable > 0).length;
+  const viewer = useViewer();
+  const nav = NAV_BY_ROLE[viewer?.role ?? "business"];
+  const countFor = (href: string) =>
+    href === "/dashboard/donations" || href === "/ngo/donations" ? donationCount : href === "/dashboard/marketplace" || href === "/shop" ? saleCount : undefined;
 
   return (
     <div className="flex h-full flex-col">
@@ -22,31 +27,35 @@ export function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
         <Logo href="/" tone="light" />
       </div>
       <nav aria-label="Dashboard" className="flex-1 overflow-y-auto px-3 pb-4 pt-2">
-        <p className="px-3 pb-2 text-[11px] font-semibold uppercase tracking-[0.12em] text-white/45">Workspace</p>
+        <p className="px-3 pb-2 text-[11px] font-semibold uppercase tracking-[0.12em] text-white/45">{nav.title}</p>
         <ul className="space-y-0.5">
-          {DASHBOARD_NAV.map((item) => (
+          {nav.items.map((item) => (
             <li key={item.href}>
               <SidebarLink
                 item={item}
                 active={isActive(pathname, item)}
                 onNavigate={onNavigate}
-                count={!ready ? undefined : item.href === "/dashboard/donations" ? donationCount : item.href === "/dashboard/marketplace" ? saleCount : undefined}
+                count={!ready ? undefined : countFor(item.href)}
               />
             </li>
           ))}
         </ul>
-        <p className="px-3 pb-2 pt-6 text-[11px] font-semibold uppercase tracking-[0.12em] text-white/45">Account</p>
-        <SidebarLink item={SETTINGS_NAV} active={isActive(pathname, SETTINGS_NAV)} onNavigate={onNavigate} />
+        {nav.account && (
+          <>
+            <p className="px-3 pb-2 pt-6 text-[11px] font-semibold uppercase tracking-[0.12em] text-white/45">Account</p>
+            <SidebarLink item={nav.account} active={isActive(pathname, nav.account)} onNavigate={onNavigate} />
+          </>
+        )}
       </nav>
       <div className="p-3">
         <div className="rounded-3xl bg-white/10 p-4">
           {backend === "supabase" ? (
             <>
               <p className="flex items-center gap-2 text-[13px] font-semibold text-white">
-                <Database className="size-4 text-lime" aria-hidden /> Supabase connected
+                <Database className="size-4 text-lime" aria-hidden /> Live data
               </p>
               <p className="mt-1 text-xs leading-relaxed text-white/65">
-                Listings, reservations and NGO claims are persisted in PostgreSQL. Reset sample data anytime in Settings.
+                Every change is saved to the database and shows up instantly for businesses, NGOs and customers.
               </p>
             </>
           ) : (

@@ -22,6 +22,7 @@ export function DonationCard({
   onClaim,
   view = "business",
   ngoClaim,
+  href,
 }: {
   donation: Donation;
   now: number;
@@ -29,7 +30,10 @@ export function DonationCard({
   view?: "business" | "ngo";
   /** The viewing NGO's claim on this batch, if any. */
   ngoClaim?: DonationClaim;
+  /** Where the card links. Defaults to the business listing page. */
+  href?: string;
 }) {
+  const link = href ?? `/dashboard/donations/${donation.id}`;
   const urgency = getUrgency(donation.expiresAt, now);
   const urgent = isUrgentOpen(donation, now);
   const inv = getInventory(donation);
@@ -60,7 +64,7 @@ export function DonationCard({
       </div>
       <div className="flex flex-1 flex-col p-4">
         <h3 className="text-[15px] font-bold leading-snug">
-          <Link href={`/dashboard/donations/${donation.id}`} className="hover:text-emerald focus-visible:outline-none after:absolute after:inset-0">
+          <Link href={link} className="hover:text-emerald focus-visible:outline-none after:absolute after:inset-0">
             {donation.title}
           </Link>
         </h3>
@@ -122,7 +126,7 @@ export function DonationCard({
             </Link>
           ) : null}
           <Link
-            href={`/dashboard/donations/${donation.id}`}
+            href={link}
             className={cn(
               "inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border border-line-strong px-3 text-[13px] font-semibold text-ink transition hover:bg-ivory",
               !claimable && !(view === "business" && donation.draft && !donation.cancelledAt) && "flex-1",

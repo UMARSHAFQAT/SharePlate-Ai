@@ -100,7 +100,7 @@ export function Hero() {
             <ButtonLink href="/dashboard/donations/new" size="lg" className="hover:-translate-y-0.5 hover:shadow-lift">
               <Plus aria-hidden /> List surplus food
             </ButtonLink>
-            <ButtonLink href="/dashboard/marketplace" size="lg" variant="coral" className="hover:-translate-y-0.5 hover:shadow-lift">
+            <ButtonLink href="/shop" size="lg" variant="coral" className="hover:-translate-y-0.5 hover:shadow-lift">
               <ShoppingBag aria-hidden /> Shop deals
             </ButtonLink>
             <ButtonLink href="/dashboard/donations" size="lg" variant="secondary" className="border-forest/15 hover:-translate-y-0.5">

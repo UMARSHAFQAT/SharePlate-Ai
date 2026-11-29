@@ -132,7 +132,7 @@ function DonationForm({ editing, onReset }: { editing?: Donation; onReset: () =>
           unit: editing.unit,
           originalPrice: editing.pricing ? String(editing.pricing.originalPrice) : "",
           discountedPrice: editing.pricing ? String(editing.pricing.discountedPrice) : "",
-          pickupDeadline: isoToLocalInput(editing.pricing?.pickupDeadline) || toLocalInput(new Date(Date.now() + 3 * 36e5)),
+          pickupDeadline: isoToLocalInput(editing.pricing?.pickupDeadline) || toLocalInput(new Date(Date.now() + 2 * 36e5)),
           safetyDeclared: Boolean(editing.safetyDeclaredAt),
           preparedAt: isoToLocalInput(editing.preparedAt),
           expiresAt: isoToLocalInput(editing.expiresAt) || toLocalInput(new Date(Date.now() + 4 * 36e5)),
@@ -155,7 +155,7 @@ function DonationForm({ editing, onReset }: { editing?: Donation; onReset: () =>
           unit: "portions",
           originalPrice: "",
           discountedPrice: "",
-          pickupDeadline: toLocalInput(new Date(Date.now() + 3 * 36e5)),
+          pickupDeadline: toLocalInput(new Date(Date.now() + 2 * 36e5)),
           safetyDeclared: false,
           preparedAt: "",
           expiresAt: toLocalInput(new Date(Date.now() + 4 * 36e5)),
@@ -467,7 +467,7 @@ function DonationForm({ editing, onReset }: { editing?: Donation; onReset: () =>
                 >
                   {(p) => <Input {...p} name="discountedPrice" inputMode="decimal" value={values.discountedPrice} onChange={(e) => set("discountedPrice", e.target.value)} placeholder="550" />}
                 </Field>
-                <Field label="Customer pickup deadline" required error={errors.pickupDeadline} hint="Latest time customers can collect reserved portions.">
+                <Field label="Sale closes at" required error={errors.pickupDeadline} hint="Customers buy and collect straight away (within 45 min of ordering). Keep this window short — usually your closing time.">
                   {(p) => <Input {...p} name="pickupDeadline" type="datetime-local" value={values.pickupDeadline} onChange={(e) => set("pickupDeadline", e.target.value)} />}
                 </Field>
                 <div className="flex items-end">

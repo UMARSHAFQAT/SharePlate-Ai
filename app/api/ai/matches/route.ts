@@ -2,6 +2,7 @@ import type { NextRequest } from "next/server";
 import { aiMatchRequestSchema } from "@/lib/ai-review";
 import { apiOk, parseJsonBody } from "@/lib/server/api";
 import { aiModel, isAiConfigured, reviewMatchesWithAi } from "@/lib/server/ai-coordinator";
+import { requireViewer } from "@/lib/server/auth";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -17,6 +18,8 @@ export async function GET() {
  * can fall back gracefully; `review` is null when the AI layer was skipped.
  */
 export async function POST(request: NextRequest) {
+  const auth = await requireViewer(["business", "admin"]);
+  if (!auth.ok) return auth.response;
   const body = await parseJsonBody(request, aiMatchRequestSchema);
   if (!body.ok) return body.response;
   const outcome = await reviewMatchesWithAi(body.data);

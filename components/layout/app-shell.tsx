@@ -12,8 +12,10 @@ import { LiveSyncBadge, LiveSyncBridge } from "./live-sync";
 import { pageTitle } from "./nav-config";
 import { SidebarContent } from "./sidebar";
 import { NotificationsMenu, ProfileMenu } from "./topbar-menus";
+import { ViewerProvider } from "./viewer-context";
+import type { Viewer } from "@/lib/auth";
 
-export function AppShell({ children }: { children: React.ReactNode }) {
+export function AppShell({ children, viewer }: { children: React.ReactNode; viewer: Viewer }) {
   const pathname = usePathname();
   const [drawer, setDrawer] = useState(false);
   const { backend, backendError } = useDemoState();
@@ -30,6 +32,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }, [drawer]);
 
   return (
+    <ViewerProvider viewer={viewer}>
     <div className="min-h-dvh overflow-x-clip bg-ivory">
       <LiveSyncBridge />
       <a href="#content" className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[200] focus:rounded-lg focus:bg-white focus:px-4 focus:py-2 focus:shadow-pop">
@@ -103,7 +106,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               </span>
             ) : null}
             <div className="ml-auto flex flex-1 items-center justify-end gap-2 sm:gap-3">
-              <GlobalSearch className="w-full max-w-xs xl:max-w-sm" />
+              {(viewer.role === "business" || viewer.role === "admin") && <GlobalSearch className="w-full max-w-xs xl:max-w-sm" />}
               <NotificationsMenu />
               <ProfileMenu />
             </div>
@@ -130,5 +133,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </motion.main>
       </div>
     </div>
+    </ViewerProvider>
   );
 }

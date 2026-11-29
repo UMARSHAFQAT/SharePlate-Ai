@@ -11,7 +11,7 @@ import { cn } from "@/lib/utils";
 export const MARKETING_NAV = [
   { href: "/#how-it-works", label: "How it works" },
   { href: "/#businesses", label: "For businesses" },
-  { href: "/dashboard/marketplace", label: "Shop deals" },
+  { href: "/shop", label: "Shop deals" },
   { href: "/#ngos", label: "For NGOs" },
   { href: "/#impact", label: "Impact" },
 ];
@@ -60,7 +60,7 @@ export function SiteHeader() {
           <Link href="/signin" className="whitespace-nowrap rounded-full px-4 py-2 text-[15px] font-semibold text-white/85 transition hover:text-white">
             Sign in
           </Link>
-          <ButtonLink href="/dashboard" variant="lime">
+          <ButtonLink href="/signup" variant="lime">
             Get started <ArrowRight aria-hidden />
           </ButtonLink>
         </div>
@@ -105,7 +105,7 @@ export function SiteHeader() {
               <ButtonLink href="/signin" variant="outline-light" onClick={() => setOpen(false)}>
                 Sign in
               </ButtonLink>
-              <ButtonLink href="/dashboard" variant="lime" onClick={() => setOpen(false)}>
+              <ButtonLink href="/signup" variant="lime" onClick={() => setOpen(false)}>
                 Get started
               </ButtonLink>
             </div>

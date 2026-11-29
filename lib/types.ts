@@ -49,7 +49,7 @@ export type StorageRequirement = "ambient" | "refrigerated" | "frozen" | "hot";
 
 export type UrgencyLevel = "critical" | "high" | "medium" | "low" | "expired";
 
-export type DonorType = "restaurant" | "bakery" | "caterer" | "grocer" | "hotel" | "cafe";
+export type DonorType = "restaurant" | "bakery" | "caterer" | "grocer" | "hotel" | "cafe" | "wedding_hall" | "event_organizer";
 
 export interface GeoPoint {
   lat: number;
@@ -116,6 +116,8 @@ export interface Reservation {
   code: string;
   customerName: string;
   customerPhone?: string;
+  /** Account that made the reservation, when signed in. */
+  customerUserId?: string;
   quantity: number;
   /** Price per unit locked in at reservation time. */
   unitPrice: number;

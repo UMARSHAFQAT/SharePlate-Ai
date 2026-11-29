@@ -15,7 +15,7 @@ import { CATEGORY_META, DONOR_TYPE_LABEL, FOOD_CATEGORIES, STORAGE_META } from "
 import { useDemoState, useNow } from "@/lib/hooks";
 import { discountPercent, getInventory, saleOpen } from "@/lib/inventory";
 import type { Donation, FoodCategory } from "@/lib/types";
-import { cn, formatDateTime, formatMoney, formatQuantity, formatRelative } from "@/lib/utils";
+import { cn, formatMoney, formatQuantity, timeLeftLabel } from "@/lib/utils";
 import { ReserveDialog } from "./reserve-dialog";
 
 type Availability = "available" | "few_left" | "sold_out" | "closed";
@@ -37,7 +37,8 @@ function availabilityOf(d: Donation, now: number): Availability {
 
 type SortKey = "deadline" | "discount" | "price" | "available";
 
-export function Marketplace() {
+export function Marketplace({ audience = "preview" }: { audience?: "preview" | "customer" }) {
+  const customer = audience === "customer";
   const { ready, donations } = useDemoState();
   const now = useNow();
   const [query, setQuery] = useState("");
@@ -98,16 +99,16 @@ export function Marketplace() {
   return (
     <>
       <PageHeader
-        eyebrow={<DemoBadge label="Customer view · simulated reservations" />}
-        title="Marketplace"
-        description="Good food from local restaurants, bakeries and cafés at surplus prices. Reserve now, pay when you pick up."
+        eyebrow={customer ? undefined : <DemoBadge label="Customer view preview" />}
+        title={customer ? "Surplus food near you" : "Marketplace"}
+        description={customer ? "Surplus food that's ready right now. Order, get your pickup code instantly, and collect within 45 minutes. Pay at the counter." : "Good food from local restaurants, bakeries and cafés at surplus prices. Order, then pick up right away."}
       />
 
       <div className="mb-6 flex gap-3 rounded-xl border border-line bg-white px-4 py-3 text-[13px] text-muted">
         <Info className="mt-0.5 size-4 shrink-0 text-emerald" aria-hidden />
         <p>
-          Customers only see the portions a business allocated for sale. Portions set aside for NGOs on split batches stay in the donation pool and are never sold.
-          No payment is taken in this demo.
+          Customers only see the portions a business allocated for sale. Portions set aside for NGOs on split batches stay in the donation pool and are never sold.{" "}
+          {customer ? "Your order holds the portions for 45 minutes; uncollected orders go back on sale." : "This is a preview of what signed-in customers see."}
         </p>
       </div>
 
@@ -207,6 +208,7 @@ export function Marketplace() {
         <ItemDialog
           donation={viewed}
           now={now}
+          showBusinessLink={!customer}
           onClose={() => setViewing(null)}
           onReserve={() => {
             setViewing(null);
@@ -252,7 +254,7 @@ function MarketCard({ donation: d, now, onOpen, onReserve }: { donation: Donatio
           <div className="flex items-center gap-1.5">
             <dt className="sr-only">Pickup deadline</dt>
             <Timer className="size-3.5 text-subtle" aria-hidden />
-            <dd>{open ? `Pick up by ${formatDateTime(d.pricing!.pickupDeadline)}` : "Pickup window closed"}</dd>
+            <dd>{open ? <><span className="font-semibold text-emerald-dark">Ready now</span> · open until {timeLeftLabel(d.pricing!.pickupDeadline, now)}</> : "Pickup window closed"}</dd>
           </div>
           <div className="flex items-center gap-1.5">
             <dt className="sr-only">Location</dt>
@@ -267,7 +269,7 @@ function MarketCard({ donation: d, now, onOpen, onReserve }: { donation: Donatio
         )}
         <div className="relative z-10 mt-4 flex gap-2 border-t border-line pt-4">
           <Button size="sm" className="flex-1" onClick={onReserve} disabled={!open}>
-            <ShoppingBag aria-hidden /> {open ? "Reserve portions" : AVAILABILITY[availability].label}
+            <ShoppingBag aria-hidden /> {open ? "Order & pick up now" : AVAILABILITY[availability].label}
           </Button>
         </div>
       </div>
@@ -275,7 +277,19 @@ function MarketCard({ donation: d, now, onOpen, onReserve }: { donation: Donatio
   );
 }
 
-function ItemDialog({ donation: d, now, onClose, onReserve }: { donation: Donation; now: number; onClose: () => void; onReserve: () => void }) {
+function ItemDialog({
+  donation: d,
+  now,
+  onClose,
+  onReserve,
+  showBusinessLink,
+}: {
+  donation: Donation;
+  now: number;
+  onClose: () => void;
+  onReserve: () => void;
+  showBusinessLink?: boolean;
+}) {
   const inv = getInventory(d);
   const availability = availabilityOf(d, now);
   const open = availability === "available" || availability === "few_left";
@@ -288,14 +302,18 @@ function ItemDialog({ donation: d, now, onClose, onReserve }: { donation: Donati
       description={`${d.donor.name} · ${DONOR_TYPE_LABEL[d.donor.type]} · ${d.pickup.area}`}
       footer={
         <>
-          <Link href={`/dashboard/donations/${d.id}`} className="mr-auto self-center text-sm font-semibold text-emerald hover:text-emerald-dark" onClick={onClose}>
-            Business view of this batch →
-          </Link>
+          {showBusinessLink ? (
+            <Link href={`/dashboard/donations/${d.id}`} className="mr-auto self-center text-sm font-semibold text-emerald hover:text-emerald-dark" onClick={onClose}>
+              Business view of this batch →
+            </Link>
+          ) : (
+            <span className="mr-auto" />
+          )}
           <Button variant="secondary" onClick={onClose}>
             Close
           </Button>
           <Button onClick={onReserve} disabled={!open}>
-            <ShoppingBag aria-hidden /> Reserve portions
+            <ShoppingBag aria-hidden /> Order & pick up now
           </Button>
         </>
       }
@@ -308,7 +326,7 @@ function ItemDialog({ donation: d, now, onClose, onReserve }: { donation: Donati
       <p className="mt-3 text-sm leading-relaxed text-ink/80">{d.description}</p>
       <dl className="mt-4 grid grid-cols-2 gap-3 pb-2 text-[13px]">
         <Info2 icon={<ShoppingBag aria-hidden />} label="Available" value={`${formatQuantity(inv.saleAvailable, d.unit)} of ${inv.saleAllocated}`} />
-        <Info2 icon={<Timer aria-hidden />} label="Pick up by" value={`${formatDateTime(d.pricing!.pickupDeadline)} · ${formatRelative(d.pricing!.pickupDeadline, now)}`} />
+        <Info2 icon={<Timer aria-hidden />} label="Ready now, open until" value={timeLeftLabel(d.pricing!.pickupDeadline, now)} />
         <Info2 icon={<MapPin aria-hidden />} label="Pickup" value={`${d.pickup.address}, ${d.pickup.area}`} />
         <Info2 icon={<Clock aria-hidden />} label="Storage" value={STORAGE_META[d.storage].label} />
         <Info2 icon={<Store aria-hidden />} label="Category" value={CATEGORY_META[d.category].label} />

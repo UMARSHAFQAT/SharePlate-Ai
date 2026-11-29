@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useMemo, useState } from "react";
 import { PageHeader } from "@/components/dashboard/page-header";
+import { useViewer } from "@/components/layout/viewer-context";
 import { ClaimBadge, DemoBadge, VerificationBadge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
@@ -21,6 +22,8 @@ type SortKey = "capacity" | "distance" | "name" | "response";
 
 export function NgoDirectory() {
   const { ready, backend, ngos, donations, profile } = useDemoState();
+  const viewer = useViewer();
+  const canAdd = !viewer || viewer.role === "admin";
   const params = useSearchParams();
   const router = useRouter();
   const [query, setQuery] = useState("");
@@ -71,11 +74,13 @@ export function NgoDirectory() {
       <PageHeader
         eyebrow={<DemoBadge label={backend === "supabase" ? "Supabase directory" : "Fictional organizations"} />}
         title="NGO Directory"
-        description="Community organizations that can receive and distribute surplus food."
+        description="Verified community organizations that can receive and distribute surplus food. New NGOs register themselves and are verified by the SharePlate team."
         actions={
-          <Button onClick={() => setAddOpen(true)} disabled={!ready}>
-            <Plus aria-hidden /> Add NGO
-          </Button>
+          canAdd ? (
+            <Button onClick={() => setAddOpen(true)} disabled={!ready}>
+              <Plus aria-hidden /> Add NGO
+            </Button>
+          ) : undefined
         }
       />
 

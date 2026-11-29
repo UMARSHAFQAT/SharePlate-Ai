@@ -31,7 +31,7 @@ const WAYS: { icon: LucideIcon; title: string; line: string; example: string; bg
     example: "Lasagna PKR 1,200 → PKR 550",
     bg: "bg-tangerine",
     ring: "text-white/15",
-    href: "/dashboard/marketplace",
+    href: "/shop",
     cta: "See the marketplace",
     photo: "/food/pastries.jpg",
     iconColor: "text-tangerine",
@@ -193,7 +193,7 @@ export function Audiences() {
           icon={ShoppingBag}
           title="Customers"
           points={["Great food at surplus prices", "Reserve now, pay at pickup", "Help cut food waste nearby"]}
-          cta={{ href: "/dashboard/marketplace", label: "Shop surplus deals" }}
+          cta={{ href: "/shop", label: "Shop surplus deals" }}
           className="bg-tangerine-soft"
         />
         <AudienceCard

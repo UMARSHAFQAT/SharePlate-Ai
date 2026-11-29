@@ -10,7 +10,8 @@
     "typecheck": "tsc --noEmit",
     "db:setup": "node scripts/db-setup.mjs",
     "db:schema": "node scripts/db-setup.mjs --schema-only",
-    "db:seed": "node scripts/db-setup.mjs --seed-only"
+    "db:seed": "node scripts/db-setup.mjs --seed-only",
+    "db:migrate": "node scripts/db-setup.mjs --migrate-only"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.119.2",

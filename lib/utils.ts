@@ -86,6 +86,12 @@ export function formatRelative(iso: string, now = Date.now()) {
   return diff >= 0 ? `in ${text}` : `${text} ago`;
 }
 
+/** "11:40 PM · 1h 50m left" — for pickup windows that are open right now. */
+export function timeLeftLabel(iso: string, now = Date.now()) {
+  const rel = formatRelative(iso, now);
+  return rel.startsWith("in ") ? `${formatTime(iso)} · ${rel.slice(3)} left` : `closed ${rel}`;
+}
+
 export function expiryLabel(iso: string, now = Date.now()) {
   const diff = new Date(iso).getTime() - now;
   if (diff <= 0) return `Expired ${formatRelative(iso, now)}`;

@@ -238,6 +238,8 @@ export const DEFAULT_COMMISSION_RATE = 0.1;
 export const COMMISSION_OPTIONS = [0.05, 0.08, 0.1, 0.12, 0.15];
 /** Per-order cap so one customer can't hold a whole batch in the demo. */
 export const MAX_RESERVATION_PER_ORDER = 10;
+/** Surplus is collected straight away: an order holds its portions this long, then they go back on sale. */
+export const PICKUP_HOLD_MINUTES = 45;
 
 /* ------------------------------------------------------------------ */
 /* Food categories                                                     */
@@ -307,6 +309,8 @@ export const DONOR_TYPE_LABEL: Record<DonorType, string> = {
   grocer: "Grocer",
   hotel: "Hotel",
   cafe: "Café",
+  wedding_hall: "Wedding hall",
+  event_organizer: "Event organizer",
 };
 
 export const NGO_TYPE_LABEL: Record<NGO["type"], string> = {

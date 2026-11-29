@@ -4,11 +4,14 @@ import { buildImpactReportCsv, impactExportFilename } from "@/lib/export";
 import type { ImpactScope } from "@/lib/impact";
 import { apiError, withSupabase } from "@/lib/server/api";
 import { getFullState } from "@/lib/server/repository";
+import { requireViewer } from "@/lib/server/auth";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(request: NextRequest) {
   return withSupabase(async () => {
+    const auth = await requireViewer(["business", "admin"]);
+    if (!auth.ok) return auth.response;
     const params = request.nextUrl.searchParams;
     const rawScope = params.get("scope") ?? "network";
     if (rawScope !== "network" && rawScope !== "account") {

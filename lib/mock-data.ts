@@ -656,7 +656,9 @@ function buildBatch(spec: SeedSpec, now: number): Donation {
       ? {
           originalPrice: spec.price[0],
           discountedPrice: spec.price[1],
-          pickupDeadline: spec.pickupH !== undefined ? at(now, spec.pickupH) : new Date(now + spec.expiresH * HOUR - 30 * MIN).toISOString(),
+          // Surplus is sold for collection right away: pickup windows stay within ~2 hours.
+          pickupDeadline:
+            spec.pickupH !== undefined ? at(now, Math.min(spec.pickupH, 2)) : new Date(now + Math.min(spec.expiresH * HOUR - 30 * MIN, 2 * HOUR)).toISOString(),
         }
       : undefined,
     storage: spec.storage,

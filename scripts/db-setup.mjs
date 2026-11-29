@@ -12,6 +12,7 @@ loadEnvConfig(rootDir);
 const args = new Set(process.argv.slice(2));
 const schemaOnly = args.has("--schema-only");
 const seedOnly = args.has("--seed-only");
+const migrateOnly = args.has("--migrate-only");
 
 if (schemaOnly && seedOnly) {
   console.error("Choose at most one of --schema-only or --seed-only.");
@@ -48,6 +49,18 @@ async function runSqlFile(client, relativePath) {
   await client.query(sql);
 }
 
+/** Applies every file in supabase/migrations in name order (each is additive and re-runnable). */
+async function runMigrations(client) {
+  const dir = path.join(rootDir, "supabase", "migrations");
+  let files = [];
+  try {
+    files = (await fs.readdir(dir)).filter((f) => f.endsWith(".sql")).sort();
+  } catch {
+    return;
+  }
+  for (const file of files) await runSqlFile(client, path.join("supabase", "migrations", file));
+}
+
 async function main() {
   const client = new Client({
     connectionString,
@@ -58,12 +71,14 @@ async function main() {
     await client.connect();
     console.log("Connected to PostgreSQL.");
 
-    if (!seedOnly) {
+    if (!seedOnly && !migrateOnly) {
       await runSqlFile(client, "supabase/schema.sql");
     }
-    if (!schemaOnly) {
+    if (!schemaOnly && !migrateOnly) {
       await runSqlFile(client, "supabase/seed.sql");
     }
+    // Migrations run last so accounts and roles survive a re-seed.
+    await runMigrations(client);
 
     const summary = await client.query(`
       select
@@ -72,7 +87,8 @@ async function main() {
         (select count(*)::int from public.listings) as listings,
         (select count(*)::int from public.reservations) as reservations,
         (select count(*)::int from public.donation_claims) as claims,
-        (select count(*)::int from public.listing_events) as events
+        (select count(*)::int from public.listing_events) as events,
+        (select count(*)::int from public.app_users) as accounts
     `);
     console.log("Database ready:", summary.rows[0]);
   } finally {
