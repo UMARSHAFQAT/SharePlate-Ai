@@ -179,6 +179,82 @@ export async function publishDraft(id: string): Promise<ServiceResult<Donation>>
   };
 }
 
+export async function updateDraft(id: string, input: CreateDonationInput): Promise<ServiceResult<Donation>> {
+  await demoStore.readyPromise();
+  if (demoStore.isRemote()) {
+    const res = await apiRequest<Donation>(`/api/listings/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify(input),
+    });
+    if (res.ok) demoStore.replaceDonation(res.data);
+    return res;
+  }
+
+  await sleep(LATENCY_MS + 150);
+  const d = find(id);
+  if (!d) return { ok: false, error: "This listing could not be found." };
+  if (d.cancelledAt) return { ok: false, error: "Cancelled listings cannot be edited." };
+  if (!d.draft) return { ok: false, error: "Only draft listings can be edited." };
+
+  const problem = checkAllocation(input);
+  if (problem) return { ok: false, error: problem };
+  if (input.donationQuantity > 0 && !input.safetyDeclared && !input.draft) {
+    return { ok: false, error: "Confirm the food handling and safety declaration before publishing." };
+  }
+
+  const { profile } = demoStore.getSnapshot();
+  const org = profile.organization;
+  const nowIso = new Date().toISOString();
+  const actor = input.contactName.trim();
+  const sameAddress = input.address.trim().toLowerCase() === org.address.toLowerCase();
+  const jitter = sameAddress ? 0 : (id.charCodeAt(id.length - 1) % 7) * 0.0012;
+  const publishing = !input.draft;
+
+  return {
+    ok: true,
+    data: save({
+      ...d,
+      title: input.title.trim(),
+      category: input.category,
+      description: input.description.trim(),
+      mode: input.mode,
+      quantity: input.quantity,
+      saleQuantity: input.saleQuantity,
+      donationQuantity: input.donationQuantity,
+      unit: input.unit,
+      pricing:
+        input.mode !== "donate" && input.originalPrice && input.discountedPrice
+          ? { originalPrice: input.originalPrice, discountedPrice: input.discountedPrice, pickupDeadline: input.pickupDeadline ?? input.expiresAt }
+          : undefined,
+      preparedAt: input.preparedAt || undefined,
+      expiresAt: input.expiresAt,
+      storage: input.storage,
+      pickup: {
+        address: input.address.trim(),
+        area: input.area.trim() || org.area,
+        instructions: input.instructions?.trim() || undefined,
+        lat: org.lat + jitter,
+        lng: org.lng - jitter,
+      },
+      donor: {
+        ...d.donor,
+        contactName: actor,
+        contactPhone: input.contactPhone.trim(),
+        contactEmail: input.contactEmail?.trim() || undefined,
+      },
+      image: input.image,
+      draft: input.draft || undefined,
+      safetyDeclaredAt: input.safetyDeclared ? d.safetyDeclaredAt ?? nowIso : undefined,
+      history: [
+        ...d.history,
+        publishing
+          ? event({ type: "published", channel: "batch", note: "Draft updated and published", actor, quantity: input.quantity })
+          : event({ type: "draft_saved", channel: "batch", note: "Draft updated", actor }),
+      ],
+    }),
+  };
+}
+
 export async function cancelDonation(id: string, reason?: string): Promise<ServiceResult<Donation>> {
   await demoStore.readyPromise();
   if (demoStore.isRemote()) {

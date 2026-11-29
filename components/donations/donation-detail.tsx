@@ -7,6 +7,7 @@ import {
   CalendarClock,
   Check,
   ChefHat,
+  FilePen,
   Hand,
   HandHeart,
   Layers,
@@ -176,10 +177,15 @@ export function DonationDetail({ id }: { id: string }) {
               <Ban aria-hidden /> Cancel listing
             </Button>
           )}
-          {donation.draft && (
-            <Button onClick={() => setPending({ kind: "publish" })} disabled={expired}>
-              <Rocket aria-hidden /> Publish listing
-            </Button>
+          {donation.draft && !donation.cancelledAt && (
+            <>
+              <ButtonLink href={`/dashboard/donations/${donation.id}/edit`} variant="secondary">
+                <FilePen aria-hidden /> Edit draft
+              </ButtonLink>
+              <Button onClick={() => setPending({ kind: "publish" })} disabled={expired}>
+                <Rocket aria-hidden /> Publish listing
+              </Button>
+            </>
           )}
           {canReserve && (
             <Button variant="secondary" onClick={() => setReserveOpen(true)}>

@@ -42,6 +42,7 @@ export function isActive(pathname: string, item: NavItem) {
 
 export function pageTitle(pathname: string) {
   if (pathname === "/dashboard/donations/new") return "New Listing";
+  if (/^\/dashboard\/donations\/[^/]+\/edit$/.test(pathname)) return "Edit Draft";
   if (/^\/dashboard\/donations\/[^/]+$/.test(pathname)) return "Listing Details";
   const match = [...DASHBOARD_NAV, SETTINGS_NAV].find((item) => isActive(pathname, item));
   return match?.label ?? "Dashboard";

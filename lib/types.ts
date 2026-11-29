@@ -395,4 +395,23 @@ export interface CreateDonationInput {
   image?: string;
 }
 
+export interface CreateNgoInput {
+  name: string;
+  type: NGO["type"];
+  area: string;
+  address: string;
+  mission: string;
+  acceptedCategories: FoodCategory[];
+  dailyCapacityMeals: number;
+  coldStorage: boolean;
+  hasVehicle: boolean;
+  responseMinutes: number;
+  verificationStatus?: VerificationStatus;
+  contactName: string;
+  contactEmail: string;
+  contactPhone: string;
+  peopleServedWeekly: number;
+  hours: string;
+}
+
 export type ServiceResult<T> = { ok: true; data: T } | { ok: false; error: string };

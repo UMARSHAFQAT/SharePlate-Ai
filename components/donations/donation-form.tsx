@@ -1,7 +1,7 @@
 "use client";
 
 import { AnimatePresence, motion } from "motion/react";
-import { ArrowLeft, CheckCircle2, Clock, FilePen, HandHeart, Info, MapPin, Package, Plus, ShieldCheck, ShoppingBag, Sparkles, Store, Timer } from "lucide-react";
+import { ArrowLeft, CheckCircle2, Clock, FilePen, HandHeart, Info, MapPin, Package, PackageSearch, Plus, ShieldCheck, ShoppingBag, Sparkles, Store, Timer } from "lucide-react";
 import Link from "next/link";
 import { useRef, useState } from "react";
 import { PageHeader } from "@/components/dashboard/page-header";
@@ -9,7 +9,7 @@ import { DemoBadge, ListingStatusBadge, MODE_ICON, ModeBadge, UrgencyBadge } fro
 import { Button, ButtonLink } from "@/components/ui/button";
 import { Field, Input, Select, Textarea } from "@/components/ui/field";
 import { FoodArt } from "@/components/ui/food-art";
-import { Panel, Skeleton } from "@/components/ui/primitives";
+import { EmptyState, Panel, Skeleton } from "@/components/ui/primitives";
 import { useToast } from "@/components/ui/toast";
 import {
   CATEGORY_META,
@@ -27,7 +27,7 @@ import {
 } from "@/lib/constants";
 import { useDemoState } from "@/lib/hooks";
 import { discountPercent } from "@/lib/inventory";
-import { createDonation } from "@/lib/services/donations";
+import { createDonation, updateDraft } from "@/lib/services/donations";
 import type { Donation, FoodCategory, ListingMode, QuantityUnit, StorageRequirement } from "@/lib/types";
 import { cn, expiryLabel, formatMoney, formatQuantity, toMeals } from "@/lib/utils";
 import { type DonationFormErrors, type DonationFormValues, resolveAllocation, validateDonationForm } from "@/lib/validation";
@@ -37,6 +37,12 @@ import { ImageUpload } from "./image-upload";
 function toLocalInput(date: Date) {
   const pad = (n: number) => String(n).padStart(2, "0");
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function isoToLocalInput(iso?: string) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? "" : toLocalInput(d);
 }
 
 const FIELD_ORDER: (keyof DonationFormValues)[] = [
@@ -63,41 +69,105 @@ const FIELD_ORDER: (keyof DonationFormValues)[] = [
   "contactEmail",
 ];
 
-export function DonationFormPage() {
-  const { ready } = useDemoState();
+export function DonationFormPage({ draftId }: { draftId?: string }) {
+  const { ready, donations } = useDemoState();
   const [formKey, setFormKey] = useState(0);
   if (!ready) return <FormSkeleton />;
+
+  if (draftId) {
+    const editing = donations.find((d) => d.id === draftId);
+    if (!editing) {
+      return (
+        <Panel className="mx-auto max-w-xl">
+          <EmptyState
+            icon={<PackageSearch aria-hidden />}
+            title="Draft not found"
+            description={`We couldn't find a draft with reference “${draftId}”.`}
+            action={
+              <ButtonLink href="/dashboard/my-donations" variant="secondary">
+                <ArrowLeft aria-hidden /> Back to listings
+              </ButtonLink>
+            }
+          />
+        </Panel>
+      );
+    }
+    if (!editing.draft || editing.cancelledAt) {
+      return (
+        <Panel className="mx-auto max-w-xl">
+          <EmptyState
+            icon={<PackageSearch aria-hidden />}
+            title="This listing cannot be edited"
+            description="Only active draft listings can be modified before publishing."
+            action={
+              <ButtonLink href={`/dashboard/donations/${editing.id}`} variant="secondary">
+                <ArrowLeft aria-hidden /> View listing
+              </ButtonLink>
+            }
+          />
+        </Panel>
+      );
+    }
+    return <DonationForm key={`${editing.id}-${formKey}`} editing={editing} onReset={() => setFormKey((k) => k + 1)} />;
+  }
+
   return <DonationForm key={formKey} onReset={() => setFormKey((k) => k + 1)} />;
 }
 
-function DonationForm({ onReset }: { onReset: () => void }) {
-  const { profile } = useDemoState();
+function DonationForm({ editing, onReset }: { editing?: Donation; onReset: () => void }) {
+  const { profile, backend } = useDemoState();
   const toast = useToast();
   const formRef = useRef<HTMLFormElement>(null);
-  const [values, setValues] = useState<DonationFormValues>(() => ({
-    mode: "split",
-    title: "",
-    category: "prepared_meals",
-    description: "",
-    quantity: "",
-    saleQuantity: "",
-    donationQuantity: "",
-    unit: "portions",
-    originalPrice: "",
-    discountedPrice: "",
-    pickupDeadline: toLocalInput(new Date(Date.now() + 3 * 36e5)),
-    safetyDeclared: false,
-    preparedAt: "",
-    expiresAt: toLocalInput(new Date(Date.now() + 4 * 36e5)),
-    storage: "refrigerated",
-    address: profile.organization.address,
-    area: profile.organization.area,
-    instructions: "",
-    contactName: profile.name,
-    contactPhone: profile.phone,
-    contactEmail: profile.email,
-  }));
-  const [image, setImage] = useState<string | undefined>();
+  const [values, setValues] = useState<DonationFormValues>(() =>
+    editing
+      ? {
+          mode: editing.mode,
+          title: editing.title,
+          category: editing.category,
+          description: editing.description,
+          quantity: String(editing.quantity),
+          saleQuantity: editing.saleQuantity ? String(editing.saleQuantity) : "",
+          donationQuantity: editing.donationQuantity ? String(editing.donationQuantity) : "",
+          unit: editing.unit,
+          originalPrice: editing.pricing ? String(editing.pricing.originalPrice) : "",
+          discountedPrice: editing.pricing ? String(editing.pricing.discountedPrice) : "",
+          pickupDeadline: isoToLocalInput(editing.pricing?.pickupDeadline) || toLocalInput(new Date(Date.now() + 3 * 36e5)),
+          safetyDeclared: Boolean(editing.safetyDeclaredAt),
+          preparedAt: isoToLocalInput(editing.preparedAt),
+          expiresAt: isoToLocalInput(editing.expiresAt) || toLocalInput(new Date(Date.now() + 4 * 36e5)),
+          storage: editing.storage,
+          address: editing.pickup.address,
+          area: editing.pickup.area,
+          instructions: editing.pickup.instructions ?? "",
+          contactName: editing.donor.contactName,
+          contactPhone: editing.donor.contactPhone,
+          contactEmail: editing.donor.contactEmail ?? "",
+        }
+      : {
+          mode: "split",
+          title: "",
+          category: "prepared_meals",
+          description: "",
+          quantity: "",
+          saleQuantity: "",
+          donationQuantity: "",
+          unit: "portions",
+          originalPrice: "",
+          discountedPrice: "",
+          pickupDeadline: toLocalInput(new Date(Date.now() + 3 * 36e5)),
+          safetyDeclared: false,
+          preparedAt: "",
+          expiresAt: toLocalInput(new Date(Date.now() + 4 * 36e5)),
+          storage: "refrigerated",
+          address: profile.organization.address,
+          area: profile.organization.area,
+          instructions: "",
+          contactName: profile.name,
+          contactPhone: profile.phone,
+          contactEmail: profile.email,
+        },
+  );
+  const [image, setImage] = useState<string | undefined>(() => editing?.image);
   const [errors, setErrors] = useState<DonationFormErrors>({});
   const [attempted, setAttempted] = useState(false);
   const [submitting, setSubmitting] = useState<"list" | "draft" | null>(null);
@@ -151,7 +221,7 @@ function DonationForm({ onReset }: { onReset: () => void }) {
       return;
     }
     setSubmitting(draft ? "draft" : "list");
-    const result = await createDonation({
+    const payload = {
       title: values.title,
       category: values.category as FoodCategory,
       description: values.description,
@@ -175,22 +245,25 @@ function DonationForm({ onReset }: { onReset: () => void }) {
       contactPhone: values.contactPhone,
       contactEmail: values.contactEmail,
       image,
-    });
+    };
+    const result = editing ? await updateDraft(editing.id, payload) : await createDonation(payload);
     setSubmitting(null);
     if (!result.ok) {
-      toast({ title: "Couldn't create listing", description: result.error, variant: "error" });
+      toast({ title: editing ? "Couldn't update draft" : "Couldn't create listing", description: result.error, variant: "error" });
       return;
     }
     setCreated(result.data);
     window.scrollTo({ top: 0, behavior: "smooth" });
     toast({
-      title: draft ? "Draft saved" : "Listing published",
-      description: draft ? `${result.data.title} is saved as a draft.` : `${result.data.title} is live in this demo session.`,
+      title: draft ? (editing ? "Draft updated" : "Draft saved") : "Listing published",
+      description: draft
+        ? `${result.data.title} is saved as a draft.`
+        : `${result.data.title} is now live.`,
       action: { label: "View listing", href: `/dashboard/donations/${result.data.id}` },
     });
   };
 
-  if (created) return <SuccessState donation={created} onAnother={onReset} />;
+  if (created) return <SuccessState donation={created} isEdit={Boolean(editing)} isSupabase={backend === "supabase"} onAnother={onReset} />;
 
   const unit = values.unit as QuantityUnit;
   const meals = toMeals(total, unit);
@@ -203,12 +276,12 @@ function DonationForm({ onReset }: { onReset: () => void }) {
 
   return (
     <>
-      <Link href="/dashboard/my-donations" className="mb-4 inline-flex items-center gap-1.5 text-sm font-medium text-muted hover:text-ink">
-        <ArrowLeft className="size-4" aria-hidden /> Back to listings
+      <Link href={editing ? `/dashboard/donations/${editing.id}` : "/dashboard/my-donations"} className="mb-4 inline-flex items-center gap-1.5 text-sm font-medium text-muted hover:text-ink">
+        <ArrowLeft className="size-4" aria-hidden /> {editing ? "Back to draft" : "Back to listings"}
       </Link>
       <PageHeader
-        eyebrow={<DemoBadge label="Saved locally in demo mode" />}
-        title="List surplus food"
+        eyebrow={<DemoBadge label={backend === "supabase" ? "Saved in Supabase DB" : "Saved locally in demo mode"} />}
+        title={editing ? `Edit draft · ${editing.id}` : "List surplus food"}
         description="One batch, three options: sell it at a discount, donate it to NGOs, or split it between both from the same inventory."
       />
 
@@ -474,11 +547,11 @@ function DonationForm({ onReset }: { onReset: () => void }) {
           </FormSection>
 
           <div className="sticky bottom-0 z-10 -mx-4 flex flex-col-reverse gap-2 border-t border-line bg-ivory/90 px-4 py-4 backdrop-blur sm:mx-0 sm:flex-row sm:justify-end sm:rounded-2xl sm:border sm:bg-white/90 sm:px-5">
-            <ButtonLink href="/dashboard/my-donations" variant="ghost">
+            <ButtonLink href={editing ? `/dashboard/donations/${editing.id}` : "/dashboard/my-donations"} variant="ghost">
               Cancel
             </ButtonLink>
             <Button variant="secondary" onClick={() => void submit(true)} loading={submitting === "draft"} disabled={submitting === "list"}>
-              <FilePen aria-hidden /> Save draft
+              <FilePen aria-hidden /> {editing ? "Save draft changes" : "Save draft"}
             </Button>
             <Button type="submit" loading={submitting === "list"} disabled={submitting === "draft"}>
               {submitting === "list" ? "Publishing…" : `Publish ${MODE_META[values.mode as ListingMode].label.toLowerCase()} listing`}
@@ -529,7 +602,9 @@ function DonationForm({ onReset }: { onReset: () => void }) {
             </div>
             <div className="flex gap-2.5 border-t border-line bg-ivory/70 px-5 py-4 text-xs leading-relaxed text-muted">
               <Info className="mt-0.5 size-3.5 shrink-0 text-emerald" aria-hidden />
-              Demo mode: the listing is stored in this browser only. No data is sent to a server and no payments are processed.
+              {backend === "supabase"
+                ? "Saved in your Supabase PostgreSQL database. Customers pay at pickup — no online payments are processed."
+                : "Demo mode: the listing is stored in this browser only. No data is sent to a server and no payments are processed."}
             </div>
           </Panel>
         </aside>
@@ -602,7 +677,17 @@ function PreviewRow({ icon, label, value, badge }: { icon: React.ReactNode; labe
   );
 }
 
-function SuccessState({ donation, onAnother }: { donation: Donation; onAnother: () => void }) {
+function SuccessState({
+  donation,
+  isEdit,
+  isSupabase,
+  onAnother,
+}: {
+  donation: Donation;
+  isEdit: boolean;
+  isSupabase: boolean;
+  onAnother: () => void;
+}) {
   const draft = Boolean(donation.draft);
   return (
     <AnimatePresence>
@@ -618,7 +703,9 @@ function SuccessState({ donation, onAnother }: { donation: Donation; onAnother: 
             >
               {draft ? <FilePen className="size-8" aria-hidden /> : <CheckCircle2 className="size-8" aria-hidden />}
             </motion.span>
-            <h1 className="relative mt-5 text-2xl font-bold text-white">{draft ? "Draft saved" : "Listing published"}</h1>
+            <h1 className="relative mt-5 text-2xl font-bold text-white">
+              {draft ? (isEdit ? "Draft updated" : "Draft saved") : "Listing published"}
+            </h1>
             <p className="relative mx-auto mt-2 max-w-md text-white/70">
               <span className="font-semibold text-white">{donation.title}</span> · {formatQuantity(donation.quantity, donation.unit)}
               {donation.saleQuantity > 0 && <> · {donation.saleQuantity} for sale</>}
@@ -627,7 +714,8 @@ function SuccessState({ donation, onAnother }: { donation: Donation; onAnother: 
           </div>
           <div className="p-6 sm:p-8">
             <p className="text-sm text-muted">
-              Reference <span className="font-semibold text-ink">{donation.id}</span> · Saved locally in your browser, not sent to a backend.
+              Reference <span className="font-semibold text-ink">{donation.id}</span> ·{" "}
+              {isSupabase ? "Saved to your Supabase PostgreSQL database." : "Saved locally in your browser, not sent to a backend."}
             </p>
             <div className="mt-6 flex flex-col flex-wrap justify-center gap-2 sm:flex-row">
               {!draft && donation.donationQuantity > 0 && (
@@ -643,9 +731,15 @@ function SuccessState({ donation, onAnother }: { donation: Donation; onAnother: 
               <ButtonLink href={`/dashboard/donations/${donation.id}`} variant="secondary">
                 View listing
               </ButtonLink>
-              <Button variant="ghost" onClick={onAnother}>
-                <Plus aria-hidden /> Create another
-              </Button>
+              {isEdit && draft ? (
+                <Button variant="ghost" onClick={onAnother}>
+                  <FilePen aria-hidden /> Keep editing
+                </Button>
+              ) : (
+                <Button variant="ghost" onClick={onAnother}>
+                  <Plus aria-hidden /> Create another
+                </Button>
+              )}
             </div>
           </div>
         </Panel>

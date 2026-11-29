@@ -227,3 +227,25 @@ export const profilePatchPayloadSchema = z.object({
     .optional(),
   readNotificationIds: z.array(z.string()).optional(),
 });
+
+const ngoTypes = ["food_bank", "shelter", "community_kitchen", "youth_program", "mutual_aid", "senior_services"] as const;
+const verificationStatuses = ["verified", "pending", "unverified"] as const;
+
+export const createNgoPayloadSchema = z.object({
+  name: z.string().trim().min(2, "Enter the organization name (at least 2 characters).").max(100),
+  type: z.enum(ngoTypes),
+  area: z.string().trim().min(2, "Enter the neighborhood or area.").max(80),
+  address: z.string().trim().min(5, "Enter the street address.").max(160),
+  mission: z.string().trim().min(10, "Add a short mission description (at least 10 characters).").max(320),
+  acceptedCategories: z.array(z.enum(FOOD_CATEGORIES as [FoodCategory, ...FoodCategory[]])).min(1, "Select at least one food category."),
+  dailyCapacityMeals: z.number().int().min(10, "Daily capacity must be at least 10 meals.").max(20000),
+  coldStorage: z.boolean(),
+  hasVehicle: z.boolean(),
+  responseMinutes: z.number().int().min(5, "Response time must be at least 5 minutes.").max(240),
+  verificationStatus: z.enum(verificationStatuses).optional(),
+  contactName: z.string().trim().min(2, "Enter a primary contact name.").max(100),
+  contactEmail: z.string().trim().email("Enter a valid contact email."),
+  contactPhone: z.string().trim().refine((v) => v.replace(/\D/g, "").length >= 7, "Enter a valid phone number."),
+  peopleServedWeekly: z.number().int().min(0).max(100000),
+  hours: z.string().trim().min(3, "Enter operating hours.").max(80),
+});

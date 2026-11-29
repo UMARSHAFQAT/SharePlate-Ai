@@ -1,6 +1,6 @@
 "use client";
 
-import { Building2, Clock, Info, MapPin, Navigation, Phone, Mail, Search, Snowflake, Truck, Users, X } from "lucide-react";
+import { Building2, Clock, Info, MapPin, Navigation, Phone, Plus, Mail, Search, Snowflake, Truck, Users, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useMemo, useState } from "react";
@@ -15,17 +15,19 @@ import { useDemoState } from "@/lib/hooks";
 import { activeLoadByNgo } from "@/lib/services/ngos";
 import type { FoodCategory, NGO, VerificationStatus } from "@/lib/types";
 import { cn, distanceKm, formatDate, formatNumber } from "@/lib/utils";
+import { AddNgoDialog } from "./add-ngo-dialog";
 
 type SortKey = "capacity" | "distance" | "name" | "response";
 
 export function NgoDirectory() {
-  const { ready, ngos, donations, profile } = useDemoState();
+  const { ready, backend, ngos, donations, profile } = useDemoState();
   const params = useSearchParams();
   const router = useRouter();
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState<FoodCategory | "all">("all");
   const [verification, setVerification] = useState<VerificationStatus | "all">("all");
   const [sort, setSort] = useState<SortKey>("capacity");
+  const [addOpen, setAddOpen] = useState(false);
   const focusId = params.get("focus");
 
   const load = useMemo(() => activeLoadByNgo(donations), [donations]);
@@ -67,9 +69,14 @@ export function NgoDirectory() {
   return (
     <>
       <PageHeader
-        eyebrow={<DemoBadge label="Fictional organizations" />}
+        eyebrow={<DemoBadge label={backend === "supabase" ? "Supabase directory" : "Fictional organizations"} />}
         title="NGO Directory"
         description="Community organizations that can receive and distribute surplus food."
+        actions={
+          <Button onClick={() => setAddOpen(true)} disabled={!ready}>
+            <Plus aria-hidden /> Add NGO
+          </Button>
+        }
       />
 
       <div className="mb-6 flex gap-3 rounded-xl border border-warning/30 bg-warning-soft/60 px-4 py-3 text-[13px] text-warning-ink">
@@ -178,6 +185,7 @@ export function NgoDirectory() {
             .sort((a, b) => b.claim.updatedAt.localeCompare(a.claim.updatedAt))}
         />
       )}
+      <AddNgoDialog open={addOpen} onClose={() => setAddOpen(false)} onCreated={(ngo) => setFocus(ngo.id)} />
     </>
   );
 }

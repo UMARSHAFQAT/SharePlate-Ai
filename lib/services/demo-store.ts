@@ -263,6 +263,12 @@ export const demoStore = {
     state = { ...current, donations };
     emit();
   },
+  addNgo(ngo: NGO) {
+    const current = ensure();
+    const ngos = [...current.ngos.filter((n) => n.id !== ngo.id), ngo].sort((a, b) => a.name.localeCompare(b.name));
+    state = { ...current, ngos };
+    emit();
+  },
   setServerSnapshot(data: {
     donations?: Donation[];
     ngos?: NGO[];

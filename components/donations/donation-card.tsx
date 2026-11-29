@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowUpRight, Hand, HandHeart, MapPin, Package } from "lucide-react";
+import { ArrowUpRight, FilePen, Hand, HandHeart, MapPin, Package } from "lucide-react";
 import Link from "next/link";
 import { ClaimBadge, ListingStatusBadge, ModeBadge, UrgencyBadge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -113,12 +113,19 @@ export function DonationCard({
             <Button size="sm" className="flex-1" onClick={() => onClaim?.(donation)}>
               <Hand aria-hidden /> Accept
             </Button>
+          ) : view === "business" && donation.draft && !donation.cancelledAt ? (
+            <Link
+              href={`/dashboard/donations/${donation.id}/edit`}
+              className="inline-flex h-8 flex-1 items-center justify-center gap-1.5 rounded-lg bg-forest px-3 text-[13px] font-semibold text-white transition hover:bg-forest-700"
+            >
+              <FilePen className="size-3.5" aria-hidden /> Edit draft
+            </Link>
           ) : null}
           <Link
             href={`/dashboard/donations/${donation.id}`}
             className={cn(
               "inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border border-line-strong px-3 text-[13px] font-semibold text-ink transition hover:bg-ivory",
-              !claimable && "flex-1",
+              !claimable && !(view === "business" && donation.draft && !donation.cancelledAt) && "flex-1",
             )}
           >
             {view === "ngo" && ngoClaim && OPEN_CLAIM.includes(ngoClaim.status) ? "Manage" : "Details"} <ArrowUpRight className="size-3.5" aria-hidden />

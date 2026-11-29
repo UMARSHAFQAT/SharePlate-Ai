@@ -5,6 +5,7 @@ import { DEFAULT_PREFERENCES, DEMO_PROFILE, SEED_NGOS, buildSeedDonations } from
 import type {
   ClaimStatus,
   CreateDonationInput,
+  CreateNgoInput,
   DemoProfile,
   Donation,
   DonationClaim,
@@ -22,7 +23,7 @@ import type {
   StorageRequirement,
   VerificationStatus,
 } from "@/lib/types";
-import { createId, toMeals } from "@/lib/utils";
+import { createId, initials, toMeals } from "@/lib/utils";
 import { checkAllocation } from "@/lib/validation";
 import { query, withTransaction } from "./db";
 
@@ -351,6 +352,78 @@ export async function getNgos(): Promise<NGO[]> {
   return res.rows.map(mapNgo);
 }
 
+const NGO_ACCENTS = ["#16845B", "#123D32", "#7A4B17", "#5E8FA3", "#B59466", "#E9A23B", "#D95C52"];
+
+export async function createNgo(input: CreateNgoInput): Promise<ServiceResult<NGO>> {
+  const { profile } = await getProfileState();
+  const org = profile.organization;
+  const slug = input.name
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "")
+    .slice(0, 20);
+  const id = `ngo-${slug || "partner"}-${Math.random().toString(36).slice(2, 6)}`;
+
+  let hash = 0;
+  for (let i = 0; i < input.name.length; i++) hash = (hash * 31 + input.name.charCodeAt(i)) | 0;
+  const latOffset = (((Math.abs(hash) % 9) - 4) * 0.008) || 0.012;
+  const lngOffset = ((((Math.abs(hash) >> 3) % 9) - 4) * 0.008) || -0.012;
+
+  const verificationStatus: VerificationStatus = input.verificationStatus ?? "pending";
+  const verifiedAt = verificationStatus === "verified" ? new Date().toISOString().slice(0, 10) : null;
+  const verificationNote =
+    verificationStatus === "verified"
+      ? "Verified in directory."
+      : verificationStatus === "pending"
+        ? "Added via directory — review pending."
+        : "Not yet reviewed.";
+  const accent = NGO_ACCENTS[Math.abs(hash) % NGO_ACCENTS.length];
+  const ngoInitials = initials(input.name) || "NG";
+
+  const res = await query<NgoRow>(
+    `insert into public.ngos (
+      id, name, initials, type, area, address, lat, lng, mission, accepted_categories,
+      daily_capacity_meals, committed_meals, cold_storage, has_vehicle, response_minutes,
+      verification_status, verified_at, verification_note,
+      contact_name, contact_email, contact_phone, people_served_weekly, hours, accent
+    ) values (
+      $1,$2,$3,$4,$5,$6,$7,$8,$9,$10::text[],
+      $11,0,$12,$13,$14,
+      $15,$16,$17,
+      $18,$19,$20,$21,$22,$23
+    ) returning *`,
+    [
+      id,
+      input.name.trim(),
+      ngoInitials,
+      input.type,
+      input.area.trim(),
+      input.address.trim(),
+      org.lat + latOffset,
+      org.lng + lngOffset,
+      input.mission.trim(),
+      input.acceptedCategories,
+      input.dailyCapacityMeals,
+      input.coldStorage,
+      input.hasVehicle,
+      input.responseMinutes,
+      verificationStatus,
+      verifiedAt,
+      verificationNote,
+      input.contactName.trim(),
+      input.contactEmail.trim(),
+      input.contactPhone.trim(),
+      input.peopleServedWeekly,
+      input.hours.trim(),
+      accent,
+    ],
+  );
+
+  const row = res.rows[0];
+  return row ? { ok: true, data: mapNgo(row) } : { ok: false, error: "Could not create organization." };
+}
+
 export async function getProfileState() {
   const res = await query<ProfileJoinedRow>(
     `select p.id, p.organization_id, p.role, p.job_title, p.name, p.email, p.phone, p.preferences, p.read_notification_ids,
@@ -522,6 +595,104 @@ export async function publishListing(id: string): Promise<ServiceResult<Donation
 
   const updated = await getListingById(id);
   return updated ? { ok: true, data: updated } : { ok: false, error: "Published listing could not be loaded." };
+}
+
+export async function updateDraftListing(id: string, input: CreateDonationInput): Promise<ServiceResult<Donation>> {
+  const existing = await getListingById(id);
+  if (!existing) return { ok: false, error: "This listing could not be found." };
+  if (existing.cancelledAt) return { ok: false, error: "Cancelled listings cannot be edited." };
+  if (!existing.draft) return { ok: false, error: "Only draft listings can be edited." };
+
+  const problem = checkAllocation(input);
+  if (problem) return { ok: false, error: problem };
+  if (input.donationQuantity > 0 && !input.safetyDeclared && !input.draft) {
+    return { ok: false, error: "Confirm the food handling and safety declaration before publishing." };
+  }
+
+  const { profile } = await getProfileState();
+  const org = profile.organization;
+  const nowIso = new Date().toISOString();
+  const actor = input.contactName.trim();
+  const sameAddress = input.address.trim().toLowerCase() === org.address.toLowerCase();
+  const jitter = sameAddress ? 0 : (id.charCodeAt(id.length - 1) % 7) * 0.0012;
+  const publishing = !input.draft;
+
+  await withTransaction(async (client) => {
+    await client.query(
+      `update public.listings
+          set title = $2,
+              category = $3,
+              description = $4,
+              mode = $5,
+              quantity = $6,
+              sale_quantity = $7,
+              donation_quantity = $8,
+              unit = $9,
+              original_price = $10,
+              discounted_price = $11,
+              pickup_deadline = $12,
+              prepared_at = $13,
+              expires_at = $14,
+              storage = $15,
+              pickup_address = $16,
+              pickup_area = $17,
+              pickup_instructions = $18,
+              pickup_lat = $19,
+              pickup_lng = $20,
+              donor_contact_name = $21,
+              donor_contact_phone = $22,
+              donor_contact_email = $23,
+              photo_url = $24,
+              draft = $25,
+              safety_declared_at = $26
+        where id = $1`,
+      [
+        id,
+        input.title.trim(),
+        input.category,
+        input.description.trim(),
+        input.mode,
+        input.quantity,
+        input.saleQuantity,
+        input.donationQuantity,
+        input.unit,
+        input.mode !== "donate" ? input.originalPrice ?? null : null,
+        input.mode !== "donate" ? input.discountedPrice ?? null : null,
+        input.mode !== "donate" ? input.pickupDeadline ?? input.expiresAt : null,
+        input.preparedAt || null,
+        input.expiresAt,
+        input.storage,
+        input.address.trim(),
+        input.area.trim() || org.area,
+        input.instructions?.trim() || null,
+        org.lat + jitter,
+        org.lng - jitter,
+        actor,
+        input.contactPhone.trim(),
+        input.contactEmail?.trim() || null,
+        input.image ?? null,
+        Boolean(input.draft),
+        input.safetyDeclared ? existing.safetyDeclaredAt ?? nowIso : null,
+      ],
+    );
+
+    await client.query(
+      `insert into public.listing_events (id, listing_id, type, channel, quantity, note, actor, created_at)
+       values ($1, $2, $3, 'batch', $4, $5, $6, $7)`,
+      [
+        createId("ev"),
+        id,
+        publishing ? "published" : "draft_saved",
+        publishing ? input.quantity : null,
+        publishing ? "Draft updated and published" : "Draft updated",
+        actor,
+        nowIso,
+      ],
+    );
+  });
+
+  const updated = await getListingById(id);
+  return updated ? { ok: true, data: updated } : { ok: false, error: "Updated draft could not be loaded." };
 }
 
 type RpcResponse = { ok?: boolean; error?: string; reservation_id?: string; claim_id?: string };
