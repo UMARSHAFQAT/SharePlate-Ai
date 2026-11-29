@@ -3,6 +3,7 @@
  */
 import { type AiMatchReview, applyAiReview, buildAiMatchRequest } from "../ai-review";
 import { OPEN_CLAIM } from "../constants";
+import { resolveLahoreCoords } from "../locations";
 import { matchableQuantity, rankCandidates } from "../matching";
 import type { CreateNgoInput, Donation, MatchResult, NGO, ServiceResult, VerificationStatus } from "../types";
 import { initials, sleep, toMeals } from "../utils";
@@ -52,8 +53,7 @@ export async function createNGO(input: CreateNgoInput): Promise<ServiceResult<NG
   const id = `ngo-${slug || "partner"}-${Math.random().toString(36).slice(2, 6)}`;
   let hash = 0;
   for (let i = 0; i < input.name.length; i++) hash = (hash * 31 + input.name.charCodeAt(i)) | 0;
-  const latOffset = (((Math.abs(hash) % 9) - 4) * 0.008) || 0.012;
-  const lngOffset = ((((Math.abs(hash) >> 3) % 9) - 4) * 0.008) || -0.012;
+  const coords = resolveLahoreCoords(input.area, input.address, org);
   const status: VerificationStatus = input.verificationStatus ?? "pending";
 
   const ngo: NGO = {
@@ -63,8 +63,8 @@ export async function createNGO(input: CreateNgoInput): Promise<ServiceResult<NG
     type: input.type,
     area: input.area.trim(),
     address: input.address.trim(),
-    lat: org.lat + latOffset,
-    lng: org.lng + lngOffset,
+    lat: coords.lat,
+    lng: coords.lng,
     mission: input.mission.trim(),
     acceptedCategories: input.acceptedCategories,
     dailyCapacityMeals: input.dailyCapacityMeals,

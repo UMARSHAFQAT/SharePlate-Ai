@@ -4,6 +4,8 @@ import Image from "next/image";
 import Link from "next/link";
 import { ButtonLink } from "@/components/ui/button";
 import { Logo } from "@/components/ui/logo";
+import { DEMO_PROFILE } from "@/lib/mock-data";
+import { initials } from "@/lib/utils";
 
 export const metadata: Metadata = { title: "Sign in" };
 
@@ -22,10 +24,10 @@ export default function SignInPage() {
           </p>
           <div className="mt-8 rounded-xl border border-line bg-white p-4 shadow-soft">
             <div className="flex items-center gap-3">
-              <span className="grid size-10 place-items-center rounded-full bg-forest text-sm font-bold text-lime">JE</span>
+              <span className="grid size-10 place-items-center rounded-full bg-forest text-sm font-bold text-lime">{initials(DEMO_PROFILE.name)}</span>
               <div>
-                <p className="text-sm font-semibold">Jordan Ellis</p>
-                <p className="text-[13px] text-muted">Operations Lead · Copper Pot Kitchen</p>
+                <p className="text-sm font-semibold">{DEMO_PROFILE.name}</p>
+                <p className="text-[13px] text-muted">{DEMO_PROFILE.role} · {DEMO_PROFILE.organization.name}</p>
               </div>
             </div>
           </div>

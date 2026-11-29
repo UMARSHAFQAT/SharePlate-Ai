@@ -1,3 +1,4 @@
+import { resolveLahoreCoords } from "../locations";
 import type { DemoProfile, DisplayPreferences, NotificationPreferences, Preferences } from "../types";
 import { sleep } from "../utils";
 import { demoStore } from "./demo-store";
@@ -45,14 +46,23 @@ export async function updateProfile(
   }
 
   await sleep(500);
-  demoStore.update((s) => ({
-    ...s,
-    profile: {
-      ...s.profile,
-      ...patch,
-      organization: { ...s.profile.organization, ...patch.organization },
-    },
-  }));
+  demoStore.update((s) => {
+    const orgPatch = patch.organization;
+    const nextArea = orgPatch?.area ?? s.profile.organization.area;
+    const nextAddress = orgPatch?.address ?? s.profile.organization.address;
+    const coords =
+      orgPatch?.area !== undefined || orgPatch?.address !== undefined
+        ? resolveLahoreCoords(nextArea, nextAddress, s.profile.organization)
+        : { lat: s.profile.organization.lat, lng: s.profile.organization.lng };
+    return {
+      ...s,
+      profile: {
+        ...s.profile,
+        ...patch,
+        organization: { ...s.profile.organization, ...orgPatch, ...coords },
+      },
+    };
+  });
   return { ok: true as const };
 }
 

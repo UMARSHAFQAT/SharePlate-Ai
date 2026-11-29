@@ -39,6 +39,7 @@ import { FoodArt } from "@/components/ui/food-art";
 import { EmptyState, Panel, PanelHeader, Skeleton } from "@/components/ui/primitives";
 import { useToast } from "@/components/ui/toast";
 import { CATEGORY_META, DONOR_TYPE_LABEL, LISTING_STATUS_META, STORAGE_META, getUrgency } from "@/lib/constants";
+import { DEFAULT_CITY } from "@/lib/locations";
 import { useDonation, useNow } from "@/lib/hooks";
 import { donationOpen, getInventory, isExpired, listingStatus, saleOpen } from "@/lib/inventory";
 import { ReserveDialog } from "@/components/marketplace/reserve-dialog";
@@ -276,7 +277,7 @@ export function DonationDetail({ id }: { id: string }) {
                   <MapPin className="mt-0.5 size-4 shrink-0 text-emerald" aria-hidden />
                   <span>
                     {donation.pickup.address}
-                    <span className="block text-sm font-normal text-muted">{donation.pickup.area}, San Francisco</span>
+                    <span className="block text-sm font-normal text-muted">{donation.pickup.area}, {DEFAULT_CITY}</span>
                   </span>
                 </p>
                 {donation.pickup.instructions && <p className="mt-3 rounded-lg bg-ivory px-3 py-2 text-[13px] text-ink/80">{donation.pickup.instructions}</p>}

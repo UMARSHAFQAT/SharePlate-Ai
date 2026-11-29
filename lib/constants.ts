@@ -340,4 +340,4 @@ export function getUrgency(expiresAt: string, now: number = Date.now()): Urgency
 }
 
 export const STORAGE_KEY = "shareplate-demo-state";
-export const STATE_VERSION = 4;
+export const STATE_VERSION = 5;

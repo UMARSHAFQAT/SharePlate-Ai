@@ -27,6 +27,7 @@ import {
 } from "@/lib/constants";
 import { useDemoState } from "@/lib/hooks";
 import { discountPercent } from "@/lib/inventory";
+import { LAHORE_AREA_NAMES } from "@/lib/locations";
 import { createDonation, updateDraft } from "@/lib/services/donations";
 import type { Donation, FoodCategory, ListingMode, QuantityUnit, StorageRequirement } from "@/lib/types";
 import { cn, expiryLabel, formatMoney, formatQuantity, toMeals } from "@/lib/utils";
@@ -526,10 +527,19 @@ function DonationForm({ editing, onReset }: { editing?: Donation; onReset: () =>
           <FormSection step={step++} title="Pickup & contact" description="Where should customers and NGOs collect it, and who should they ask for?">
             <div className="grid gap-5 sm:grid-cols-2">
               <Field label="Pickup address" required error={errors.address}>
-                {(p) => <Input {...p} name="address" value={values.address} onChange={(e) => set("address", e.target.value)} placeholder="418 Hayes St" autoComplete="street-address" />}
+                {(p) => <Input {...p} name="address" value={values.address} onChange={(e) => set("address", e.target.value)} placeholder="24-B MM Alam Road" autoComplete="street-address" />}
               </Field>
-              <Field label="Neighborhood / area" required error={errors.area}>
-                {(p) => <Input {...p} name="area" value={values.area} onChange={(e) => set("area", e.target.value)} placeholder="Hayes Valley" />}
+              <Field label="Neighborhood / area (Lahore)" required error={errors.area}>
+                {(p) => (
+                  <>
+                    <Input {...p} name="area" list="lahore-areas" value={values.area} onChange={(e) => set("area", e.target.value)} placeholder="Gulberg III" />
+                    <datalist id="lahore-areas">
+                      {LAHORE_AREA_NAMES.map((name) => (
+                        <option key={name} value={name} />
+                      ))}
+                    </datalist>
+                  </>
+                )}
               </Field>
               <Field label="Pickup instructions" optional error={errors.instructions} className="sm:col-span-2">
                 {(p) => <Input {...p} name="instructions" value={values.instructions} onChange={(e) => set("instructions", e.target.value)} placeholder="Rear service door, ring the bell" maxLength={240} />}

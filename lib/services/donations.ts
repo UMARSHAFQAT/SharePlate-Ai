@@ -6,6 +6,7 @@
  */
 import { CLAIM_META, MAX_RESERVATION_PER_ORDER, OPEN_CLAIM, canTransitionClaim } from "../constants";
 import { donationOpen, getInventory, isExpired, reservationCode, saleOpen } from "../inventory";
+import { resolveLahoreCoords } from "../locations";
 import type {
   ClaimStatus,
   CreateDonationInput,
@@ -98,8 +99,8 @@ export async function createDonation(input: CreateDonationInput): Promise<Servic
   const nowIso = new Date().toISOString();
   const id = nextDonationId(donations);
   const org = profile.organization;
-  const sameAddress = input.address.trim().toLowerCase() === org.address.toLowerCase();
-  const jitter = sameAddress ? 0 : (id.charCodeAt(id.length - 1) % 7) * 0.0012;
+  const sameAddress = input.address.trim().toLowerCase() === org.address.toLowerCase() && input.area.trim().toLowerCase() === org.area.toLowerCase();
+  const coords = sameAddress ? { lat: org.lat, lng: org.lng } : resolveLahoreCoords(input.area, input.address, org);
   const actor = input.contactName.trim();
 
   const donation: Donation = {
@@ -123,8 +124,8 @@ export async function createDonation(input: CreateDonationInput): Promise<Servic
       address: input.address.trim(),
       area: input.area.trim() || org.area,
       instructions: input.instructions?.trim() || undefined,
-      lat: org.lat + jitter,
-      lng: org.lng - jitter,
+      lat: coords.lat,
+      lng: coords.lng,
     },
     donor: {
       id: org.id,
@@ -206,8 +207,8 @@ export async function updateDraft(id: string, input: CreateDonationInput): Promi
   const org = profile.organization;
   const nowIso = new Date().toISOString();
   const actor = input.contactName.trim();
-  const sameAddress = input.address.trim().toLowerCase() === org.address.toLowerCase();
-  const jitter = sameAddress ? 0 : (id.charCodeAt(id.length - 1) % 7) * 0.0012;
+  const sameAddress = input.address.trim().toLowerCase() === org.address.toLowerCase() && input.area.trim().toLowerCase() === org.area.toLowerCase();
+  const coords = sameAddress ? { lat: org.lat, lng: org.lng } : resolveLahoreCoords(input.area, input.address, org);
   const publishing = !input.draft;
 
   return {
@@ -233,8 +234,8 @@ export async function updateDraft(id: string, input: CreateDonationInput): Promi
         address: input.address.trim(),
         area: input.area.trim() || org.area,
         instructions: input.instructions?.trim() || undefined,
-        lat: org.lat + jitter,
-        lng: org.lng - jitter,
+        lat: coords.lat,
+        lng: coords.lng,
       },
       donor: {
         ...d.donor,

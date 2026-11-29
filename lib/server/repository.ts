@@ -1,5 +1,6 @@
 import { MAX_RESERVATION_PER_ORDER, OPEN_CLAIM } from "@/lib/constants";
 import { isExpired, reservationCode } from "@/lib/inventory";
+import { resolveLahoreCoords } from "@/lib/locations";
 import { matchableQuantity, rankCandidates } from "@/lib/matching";
 import { DEFAULT_PREFERENCES, DEMO_PROFILE, SEED_NGOS, buildSeedDonations } from "@/lib/mock-data";
 import type {
@@ -367,8 +368,7 @@ export async function createNgo(input: CreateNgoInput): Promise<ServiceResult<NG
 
   let hash = 0;
   for (let i = 0; i < input.name.length; i++) hash = (hash * 31 + input.name.charCodeAt(i)) | 0;
-  const latOffset = (((Math.abs(hash) % 9) - 4) * 0.008) || 0.012;
-  const lngOffset = ((((Math.abs(hash) >> 3) % 9) - 4) * 0.008) || -0.012;
+  const coords = resolveLahoreCoords(input.area, input.address, org);
 
   const verificationStatus: VerificationStatus = input.verificationStatus ?? "pending";
   const verifiedAt = verificationStatus === "verified" ? new Date().toISOString().slice(0, 10) : null;
@@ -400,8 +400,8 @@ export async function createNgo(input: CreateNgoInput): Promise<ServiceResult<NG
       input.type,
       input.area.trim(),
       input.address.trim(),
-      org.lat + latOffset,
-      org.lng + lngOffset,
+      coords.lat,
+      coords.lng,
       input.mission.trim(),
       input.acceptedCategories,
       input.dailyCapacityMeals,
@@ -486,8 +486,8 @@ export async function createListing(input: CreateDonationInput): Promise<Service
     const id = idRes.rows[0]?.id;
     if (!id) throw new Error("Could not generate listing ID.");
 
-    const sameAddress = input.address.trim().toLowerCase() === org.address.toLowerCase();
-    const jitter = sameAddress ? 0 : (id.charCodeAt(id.length - 1) % 7) * 0.0012;
+    const sameAddress = input.address.trim().toLowerCase() === org.address.toLowerCase() && input.area.trim().toLowerCase() === org.area.toLowerCase();
+    const coords = sameAddress ? { lat: org.lat, lng: org.lng } : resolveLahoreCoords(input.area, input.address, org);
 
     await client.query(
       `insert into public.listings (
@@ -527,8 +527,8 @@ export async function createListing(input: CreateDonationInput): Promise<Service
         input.address.trim(),
         input.area.trim() || org.area,
         input.instructions?.trim() || null,
-        org.lat + jitter,
-        org.lng - jitter,
+        coords.lat,
+        coords.lng,
         org.name,
         org.type,
         actor,
@@ -613,8 +613,8 @@ export async function updateDraftListing(id: string, input: CreateDonationInput)
   const org = profile.organization;
   const nowIso = new Date().toISOString();
   const actor = input.contactName.trim();
-  const sameAddress = input.address.trim().toLowerCase() === org.address.toLowerCase();
-  const jitter = sameAddress ? 0 : (id.charCodeAt(id.length - 1) % 7) * 0.0012;
+  const sameAddress = input.address.trim().toLowerCase() === org.address.toLowerCase() && input.area.trim().toLowerCase() === org.area.toLowerCase();
+  const coords = sameAddress ? { lat: org.lat, lng: org.lng } : resolveLahoreCoords(input.area, input.address, org);
   const publishing = !input.draft;
 
   await withTransaction(async (client) => {
@@ -665,8 +665,8 @@ export async function updateDraftListing(id: string, input: CreateDonationInput)
         input.address.trim(),
         input.area.trim() || org.area,
         input.instructions?.trim() || null,
-        org.lat + jitter,
-        org.lng - jitter,
+        coords.lat,
+        coords.lng,
         actor,
         input.contactPhone.trim(),
         input.contactEmail?.trim() || null,
@@ -879,12 +879,20 @@ export async function patchProfileState(patch: {
   await withTransaction(async (client) => {
     const orgPatch = patch.profile?.organization;
     if (orgPatch) {
+      const nextArea = orgPatch.area ?? current.profile.organization.area;
+      const nextAddress = orgPatch.address ?? current.profile.organization.address;
+      const coords =
+        orgPatch.area !== undefined || orgPatch.address !== undefined
+          ? resolveLahoreCoords(nextArea, nextAddress, current.profile.organization)
+          : { lat: current.profile.organization.lat, lng: current.profile.organization.lng };
       await client.query(
         `update public.organizations
             set name = coalesce($2, name),
                 type = coalesce($3, type),
                 address = coalesce($4, address),
-                area = coalesce($5, area)
+                area = coalesce($5, area),
+                lat = $6,
+                lng = $7
           where id = $1`,
         [
           current.profile.organization.id,
@@ -892,6 +900,8 @@ export async function patchProfileState(patch: {
           orgPatch.type ?? null,
           orgPatch.address ?? null,
           orgPatch.area ?? null,
+          coords.lat,
+          coords.lng,
         ],
       );
     }

@@ -40,7 +40,7 @@ const WAYS: { icon: LucideIcon; title: string; line: string; example: string; bg
     icon: HandHeart,
     title: "Donate",
     line: "Give food free to verified NGOs, matched by distance, capacity and urgency.",
-    example: "40 meals → Mission Harvest Pantry",
+    example: "40 meals → Lahore Harvest Pantry",
     bg: "bg-emerald",
     ring: "text-white/15",
     href: "/dashboard/donations",

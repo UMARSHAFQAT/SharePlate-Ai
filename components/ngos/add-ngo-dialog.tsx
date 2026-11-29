@@ -7,6 +7,7 @@ import { Dialog } from "@/components/ui/dialog";
 import { Field, Input, Select, Switch, Textarea } from "@/components/ui/field";
 import { useToast } from "@/components/ui/toast";
 import { CATEGORY_META, FOOD_CATEGORIES, NGO_TYPE_LABEL } from "@/lib/constants";
+import { LAHORE_AREA_NAMES } from "@/lib/locations";
 import { createNGO } from "@/lib/services/ngos";
 import type { FoodCategory, NGO, VerificationStatus } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -153,7 +154,7 @@ export function AddNgoDialog({
       <form id="add-ngo-form" onSubmit={submit} noValidate className="space-y-4 pb-2">
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Organization name" required error={errors.name} className="sm:col-span-2">
-            {(p) => <Input {...p} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="e.g. Tenderloin Hope Kitchen" />}
+            {(p) => <Input {...p} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="e.g. Gulberg Hope Kitchen" />}
           </Field>
           <Field label="Organization type" required error={errors.type}>
             {(p) => (
@@ -176,10 +177,19 @@ export function AddNgoDialog({
             )}
           </Field>
           <Field label="Street address" required error={errors.address}>
-            {(p) => <Input {...p} value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} placeholder="320 Larkin St" />}
+            {(p) => <Input {...p} value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} placeholder="14-C Main Boulevard" />}
           </Field>
-          <Field label="Neighborhood / area" required error={errors.area}>
-            {(p) => <Input {...p} value={form.area} onChange={(e) => setForm({ ...form, area: e.target.value })} placeholder="Civic Center" />}
+          <Field label="Neighborhood / area (Lahore)" required error={errors.area}>
+            {(p) => (
+              <>
+                <Input {...p} list="lahore-ngo-areas" value={form.area} onChange={(e) => setForm({ ...form, area: e.target.value })} placeholder="Gulberg III" />
+                <datalist id="lahore-ngo-areas">
+                  {LAHORE_AREA_NAMES.map((name) => (
+                    <option key={name} value={name} />
+                  ))}
+                </datalist>
+              </>
+            )}
           </Field>
           <Field label="Mission" required error={errors.mission} className="sm:col-span-2">
             {(p) => (
@@ -252,7 +262,7 @@ export function AddNgoDialog({
             {(p) => <Input {...p} value={form.contactName} onChange={(e) => setForm({ ...form, contactName: e.target.value })} placeholder="Sara Ali" />}
           </Field>
           <Field label="Contact phone" required error={errors.contactPhone}>
-            {(p) => <Input {...p} type="tel" value={form.contactPhone} onChange={(e) => setForm({ ...form, contactPhone: e.target.value })} placeholder="(415) 555-0199" />}
+            {(p) => <Input {...p} type="tel" value={form.contactPhone} onChange={(e) => setForm({ ...form, contactPhone: e.target.value })} placeholder="+92 300 4120199" />}
           </Field>
           <Field label="Contact email" required error={errors.contactEmail}>
             {(p) => <Input {...p} type="email" value={form.contactEmail} onChange={(e) => setForm({ ...form, contactEmail: e.target.value })} placeholder="intake@organization.org" />}
