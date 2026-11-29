@@ -8,9 +8,14 @@
  */
 import type { AiMatchRequest, AiMatchReview } from "@/lib/ai-review";
 
-const DEFAULT_MODEL = "gemini-2.5-flash";
+const DEFAULT_MODEL = "gemini-3.8-flash";
+/** Faster backup used when the main model is overloaded (503), rate-limited (429) or slow. */
+const DEFAULT_FALLBACK_MODEL = "gemini-3.5-flash-lite";
 const DEFAULT_BASE = "https://generativelanguage.googleapis.com/v1beta";
-const TIMEOUT_MS = 15_000;
+/** Per attempt; two attempts at most, so the UI never waits more than ~40 s. */
+const TIMEOUT_MS = 20_000;
+/** Errors worth retrying on the backup model (busy / temporary). */
+const RETRYABLE_STATUS = new Set([404, 429, 500, 502, 503, 504]);
 
 function apiKey() {
   const key = (process.env.GEMINI_API_KEY ?? process.env.AI_API_KEY ?? "").trim();
@@ -23,6 +28,10 @@ export function isAiConfigured() {
 
 export function aiModel() {
   return (process.env.GEMINI_MODEL ?? "").trim() || DEFAULT_MODEL;
+}
+
+function fallbackModel() {
+  return (process.env.GEMINI_FALLBACK_MODEL ?? "").trim() || DEFAULT_FALLBACK_MODEL;
 }
 
 const SYSTEM_PROMPT = `You are the AI Rescue Coordinator for SharePlate AI, a platform that routes surplus food from restaurants to verified NGOs before it spoils.
@@ -63,7 +72,32 @@ export async function reviewMatchesWithAi(input: AiMatchRequest): Promise<AiOutc
   if (!key) return { ok: false, reason: "No GEMINI_API_KEY configured — showing the formula ranking." };
   if (!input.candidates.some((c) => c.eligible)) return { ok: false, reason: "No eligible NGOs for the AI to rank." };
 
-  const model = aiModel();
+  // Main model first; if Google is busy or slow, one retry on the faster backup model.
+  const models = [...new Set([aiModel(), fallbackModel()])];
+  let failure: Failure = { kind: "network" };
+  for (const model of models) {
+    const attempt = await callGemini(model, key, input);
+    if (attempt.ok) return parseReview(attempt.text, model, input);
+    failure = attempt;
+    const retryable = attempt.kind !== "http" || RETRYABLE_STATUS.has(attempt.status);
+    if (!retryable) break; // e.g. 400 bad request, 401/403 bad key: the backup won't help
+    console.warn(`[ai-coordinator] ${model} failed (${attempt.kind === "http" ? attempt.status : attempt.kind}); trying backup model`);
+  }
+
+  const reason =
+    failure.kind === "timeout"
+      ? "AI model timed out"
+      : failure.kind === "network"
+        ? "Couldn't reach the AI model"
+        : failure.status === 503 || failure.status === 429
+          ? `AI model is busy right now (${failure.status}) — try Re-run match in a moment`
+          : `AI model returned an error (${failure.status})`;
+  return { ok: false, reason: `${reason} — showing the formula ranking.` };
+}
+
+type Failure = { kind: "timeout" } | { kind: "network" } | { kind: "http"; status: number };
+
+async function callGemini(model: string, key: string, input: AiMatchRequest): Promise<({ ok: true; text: string }) | ({ ok: false } & Failure)> {
   const base = (process.env.GEMINI_API_BASE ?? "").trim() || DEFAULT_BASE;
   let res: Response;
   try {
@@ -73,25 +107,33 @@ export async function reviewMatchesWithAi(input: AiMatchRequest): Promise<AiOutc
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
         contents: [{ role: "user", parts: [{ text: JSON.stringify(input) }] }],
-        generationConfig: { temperature: 0.3, responseMimeType: "application/json", responseSchema: RESPONSE_SCHEMA },
+        generationConfig: {
+          temperature: 0.3,
+          responseMimeType: "application/json",
+          responseSchema: RESPONSE_SCHEMA,
+          // Gemini 3+ thinks at "medium" by default, which is too slow for a live demo.
+          ...(/^gemini-[3-9]/.test(model) ? { thinkingConfig: { thinkingLevel: "low" } } : {}),
+        },
       }),
       signal: AbortSignal.timeout(TIMEOUT_MS),
       cache: "no-store",
     });
   } catch (err) {
     const timedOut = err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError");
-    return { ok: false, reason: timedOut ? "AI model timed out — showing the formula ranking." : "Couldn't reach the AI model — showing the formula ranking." };
+    return { ok: false, kind: timedOut ? "timeout" : "network" };
   }
 
   if (!res.ok) {
     const detail = await res.text().catch(() => "");
-    console.error(`[ai-coordinator] Gemini ${res.status}: ${detail.slice(0, 300)}`);
-    return { ok: false, reason: `AI model returned an error (${res.status}) — showing the formula ranking.` };
+    console.error(`[ai-coordinator] Gemini ${model} ${res.status}: ${detail.slice(0, 300)}`);
+    return { ok: false, kind: "http", status: res.status };
   }
+  const json = (await res.json().catch(() => ({}))) as { candidates?: { content?: { parts?: { text?: string }[] } }[] };
+  return { ok: true, text: json.candidates?.[0]?.content?.parts?.map((p) => p.text ?? "").join("") ?? "" };
+}
 
+function parseReview(text: string, model: string, input: AiMatchRequest): AiOutcome {
   try {
-    const json = (await res.json()) as { candidates?: { content?: { parts?: { text?: string }[] } }[] };
-    const text = json.candidates?.[0]?.content?.parts?.map((p) => p.text ?? "").join("") ?? "";
     const parsed = JSON.parse(text) as { headline?: unknown; pickupTips?: unknown; ranking?: unknown };
 
     const eligibleIds = new Set(input.candidates.filter((c) => c.eligible).map((c) => c.ngoId));
