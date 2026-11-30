@@ -5,6 +5,7 @@
  * Timestamps are generated relative to the moment the demo is seeded so the
  * experience always feels "live" (urgent donations stay urgent).
  */
+import { EXTRA_NGOS, EXTRA_SPECS } from "./seed-extra";
 import { DEFAULT_COMMISSION_RATE } from "./constants";
 import { reservationCode } from "./inventory";
 import type {
@@ -55,7 +56,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   },
 };
 
-export const SEED_NGOS: NGO[] = [
+const BASE_NGOS: NGO[] = [
   {
     id: "ngo-mission-harvest",
     name: "Lahore Harvest Pantry",
@@ -244,7 +245,7 @@ interface SeedClaim {
   score?: number;
 }
 
-interface SeedSpec {
+export interface SeedSpec {
   id: string;
   title: string;
   category: FoodCategory;
@@ -279,7 +280,7 @@ const GULBERG = { address: "24-B MM Alam Road", area: "Gulberg III", lat: 31.510
 const MORNING_RISE = { id: "donor-morning-rise", name: "Model Town Bakehouse", type: "bakery" as const, contactName: "Sana Tariq", contactPhone: "+92 300 4110134", contactEmail: "sana@modeltownbake.demo" };
 const SPICE_ROUTE = { id: "donor-spice-route", name: "Spice Route Kitchen", type: "restaurant" as const, contactName: "Sameer Khan", contactPhone: "+92 321 4120170" };
 
-const SPECS: SeedSpec[] = [
+const BASE_SPECS: SeedSpec[] = [
   {
     id: "DN-1042",
     photo: "/food/lasagna.jpg",
@@ -575,6 +576,9 @@ const SPECS: SeedSpec[] = [
   },
 ];
 
+export const SEED_NGOS: NGO[] = [...BASE_NGOS, ...EXTRA_NGOS];
+const SPECS: SeedSpec[] = [...BASE_SPECS, ...EXTRA_SPECS];
+
 const ngoName = (id?: string) => SEED_NGOS.find((n) => n.id === id)?.name ?? "Partner organization";
 
 const at = (now: number, h: number) => new Date(now + h * HOUR).toISOString();
@@ -656,9 +660,9 @@ function buildBatch(spec: SeedSpec, now: number): Donation {
       ? {
           originalPrice: spec.price[0],
           discountedPrice: spec.price[1],
-          // Surplus is sold for collection right away: pickup windows stay within ~2 hours.
+          // Surplus is sold for collection right away: sale windows stay within a few hours (orders themselves are held 45 min).
           pickupDeadline:
-            spec.pickupH !== undefined ? at(now, Math.min(spec.pickupH, 2)) : new Date(now + Math.min(spec.expiresH * HOUR - 30 * MIN, 2 * HOUR)).toISOString(),
+            spec.pickupH !== undefined ? at(now, Math.min(spec.pickupH, 4)) : new Date(now + Math.min(spec.expiresH * HOUR - 30 * MIN, 4 * HOUR)).toISOString(),
         }
       : undefined,
     storage: spec.storage,

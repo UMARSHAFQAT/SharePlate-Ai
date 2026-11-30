@@ -1,5 +1,5 @@
 import { MAX_RESERVATION_PER_ORDER, OPEN_CLAIM, PICKUP_HOLD_MINUTES } from "@/lib/constants";
-import { readFile } from "node:fs/promises";
+import { readFile, readdir } from "node:fs/promises";
 import path from "node:path";
 import { isExpired, reservationCode } from "@/lib/inventory";
 import { ROLE_LABEL, type Viewer } from "@/lib/auth";
@@ -1169,10 +1169,15 @@ export async function resetDemoDatabase(): Promise<PersistedAppState> {
          on conflict do nothing`,
         [JSON.stringify(savedSessions.rows[0].rows)],
       );
-      // Re-apply the idempotent auth migration: restores sample accounts, their profiles and approval columns.
-      await client.query(await readFile(path.join(process.cwd(), "supabase", "migrations", "001_auth_roles.sql"), "utf8"));
+      // Re-apply every idempotent migration: restores sample accounts, their profiles, approval columns and the extra demo data.
+      const dir = path.join(process.cwd(), "supabase", "migrations");
+      for (const file of (await readdir(dir)).filter((f) => f.endsWith(".sql")).sort()) {
+        await client.query(await readFile(path.join(dir, file), "utf8"));
+      }
+      // Keep new listing numbers clear of every seeded id.
+      await client.query("select setval('public.listing_id_seq', greatest(1200, (select coalesce(max(nullif(regexp_replace(id, '[^0-9]', '', 'g'), '')::int), 0) + 1 from public.listings)), false)");
     };
-    await client.query("select setval('public.listing_id_seq', 1043, false)");
+    await client.query("select setval('public.listing_id_seq', 1200, false)");
 
     for (const org of orgMap.values()) {
       await client.query(
