@@ -190,6 +190,32 @@ All handlers validate input with the same **Zod** schemas the frontend uses, and
 
 ---
 
+## 🛡️ Accountability: every rescue is verified end to end
+
+Food changing hands is where donation platforms usually lose track. SharePlate closes every gap:
+
+| Step | What happens | Who |
+| --- | --- | --- |
+| **1. Verified pickup (OTP)** | Each accepted claim gets a one-time **6-digit handover code**. The business shows it at the counter; the NGO enters it to confirm pickup. Codes are never sent to NGOs or customers, and 5 wrong tries lock the claim for 10 minutes. | Business ↔ NGO |
+| **2. Receipt** | The NGO confirms the quantity that actually arrived; shortfalls are flagged. | NGO |
+| **3. Distribution confirmation** | The NGO confirms how many **meals reached people**, with an optional note. The chain no longer stops at "received". | NGO |
+| **4. Missed-pickup alerts** | **60 minutes before** an accepted pickup's deadline, the NGO, the business and admins get an urgent alert, so it is fixed *before* the food spoils. | Everyone |
+| **5. Food-safety reports** | An NGO (or the business) can report spoiled food, temperature problems, undeclared allergens, damaged packaging or contamination. Reports go straight to the admin queue. | NGO, business |
+| **6. Escalation queue** | `Admin → Escalations` lists every case that needs a human: missed or at-risk pickups, offers unanswered after 30 min, donations nobody accepted, repeated declines, short deliveries, unconfirmed distribution and safety reports. The admin can **call or email** both sides, **release & re-match** a stuck claim, or **close** the case with a note (kept as an audit trail). | Admin |
+
+Cases are **derived live** from listings and claims (`lib/accountability.ts`), so they disappear on their own once the problem is fixed. Only the admin's decision to close a case is stored.
+
+| Method & route | Purpose |
+| --- | --- |
+| `PATCH /api/claims/:id` with `to: "picked_up"` | Requires `pickupCode` (admins may override) |
+| `POST /api/claims/:id/distribution` | NGO confirms meals served |
+| `POST /api/listings/:id/safety-reports` | Report a food-safety problem |
+| `POST /api/listings/:id/cases` | Admin resolves or dismisses an escalation case |
+
+**Database:** `supabase/migrations/002_accountability.sql` adds the pickup-code and distribution columns plus the `safety_reports` and `case_resolutions` tables. Run `npm run db:migrate` once against your Supabase database. Until you do, the app keeps working and simply asks for the migration when someone uses a new feature.
+
+---
+
 ## 🧠 How the AI Rescue Coordinator works
 
 1. **Isolate the donation portion:** only the open donation quantity is matched, never the sale stock.

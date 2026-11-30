@@ -16,10 +16,14 @@ import { cn, formatRelative, initials } from "@/lib/utils";
 
 export function NotificationsMenu() {
   const state = useDemoState();
+  const viewer = useViewer();
   const now = useNow();
   const items = useMemo(
-    () => (state.ready ? deriveNotifications(state.donations, state.preferences, now) : []),
-    [state.ready, state.donations, state.preferences, now],
+    () =>
+      state.ready
+        ? deriveNotifications(state.donations, state.preferences, now, viewer ? { role: viewer.role, ngoId: viewer.ngoId } : undefined)
+        : [],
+    [state.ready, state.donations, state.preferences, now, viewer],
   );
   const read = new Set(state.readNotificationIds);
   const unread = items.filter((n) => !read.has(n.id));

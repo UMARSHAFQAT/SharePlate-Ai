@@ -1,5 +1,6 @@
 "use client";
 
+import { ClaimAccountability, PickupCodeCard } from "@/components/accountability/accountability-parts";
 import {
   ArrowLeft,
   Ban,
@@ -458,6 +459,7 @@ function DonationChannel({
   use24h: boolean;
 }) {
   const inv = getInventory(donation);
+  const now = useNow();
   const list = [...donation.claims].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   return (
     <Panel>
@@ -509,6 +511,8 @@ function DonationChannel({
                   <div className="mt-3">
                     <ClaimSteps claim={c} />
                   </div>
+                  <ClaimAccountability donation={donation} claim={c} now={now} />
+                  {donation.ownedByCurrentUser && <PickupCodeCard claim={c} className="mt-3" />}
                   <ClaimActions claim={c} onAction={onAction} donationId={donation.id} />
                 </li>
               );
@@ -541,9 +545,10 @@ function ClaimActions({ claim, onAction, donationId }: { claim: DonationClaim; o
         <Button size="sm" variant="ghost" onClick={() => onAction(claim, "released")}>
           <RotateCcw aria-hidden /> Release
         </Button>
-        <Button size="sm" className="ml-auto" onClick={() => onAction(claim, "picked_up")}>
-          <Truck aria-hidden /> Confirm pickup
-        </Button>
+        <p className="ml-auto self-center text-xs text-muted">
+          <Truck className="mr-1 inline size-3.5 -translate-y-px" aria-hidden />
+          The NGO confirms pickup by entering your code.
+        </p>
       </div>
     );
   if (claim.status === "picked_up")

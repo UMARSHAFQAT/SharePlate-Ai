@@ -84,7 +84,10 @@ export type ActivityType =
   | "picked_up"
   | "received"
   | "released"
-  | "cancelled";
+  | "cancelled"
+  | "distributed"
+  | "safety_reported"
+  | "case_resolved";
 
 export type ActivityChannel = "batch" | "sale" | "donation";
 
@@ -136,8 +139,41 @@ export interface DonationClaim {
   receivedQuantity?: number;
   /** Set when the claim came from the smart-matching demo. */
   matchScore?: number;
+  /**
+   * 6-digit one-time handover code. The business shows it at pickup and the
+   * NGO enters it to confirm the food changed hands. Hidden from NGOs.
+   */
+  pickupCode?: string;
+  /** When the handover was verified with the pickup code. */
+  pickupVerifiedAt?: string;
+  /** Distribution confirmation: meals actually served to people. */
+  distributedMeals?: number;
+  distributedAt?: string;
+  distributionNote?: string;
   createdAt: string;
   updatedAt: string;
+}
+
+export type SafetyReason = "spoiled" | "temperature" | "allergen" | "packaging" | "contamination" | "other";
+
+/** A food-safety problem reported on a batch or one of its deliveries. */
+export interface SafetyReport {
+  id: string;
+  claimId?: string;
+  reason: SafetyReason;
+  details: string;
+  reportedBy: string;
+  reporterRole: string;
+  createdAt: string;
+}
+
+/** Admin decision on an escalation case (see lib/accountability.ts). */
+export interface CaseResolution {
+  caseId: string;
+  action: "resolved" | "dismissed";
+  note: string;
+  actor: string;
+  at: string;
 }
 
 /**
@@ -175,6 +211,10 @@ export interface Donation {
   history: StatusEvent[];
   /** True when created by (or belonging to) the signed-in demo account. */
   ownedByCurrentUser: boolean;
+  /** Food-safety reports raised on this batch. */
+  safetyReports?: SafetyReport[];
+  /** Escalation cases on this batch that an admin closed. */
+  caseResolutions?: CaseResolution[];
 }
 
 export type VerificationStatus = "verified" | "pending" | "unverified";

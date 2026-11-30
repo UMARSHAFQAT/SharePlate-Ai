@@ -10,6 +10,7 @@ import {
   RotateCcw,
   ShieldCheck,
   ShoppingBag,
+  Siren,
   Store,
   Trash2,
   Trophy,
@@ -26,7 +27,9 @@ import { Input, Textarea } from "@/components/ui/field";
 import { EmptyState, Panel, PanelHeader, SegmentedControl } from "@/components/ui/primitives";
 import { useToast } from "@/components/ui/toast";
 import { ROLE_LABEL } from "@/lib/auth";
+import { deriveCases } from "@/lib/accountability";
 import { DONOR_TYPE_LABEL, NGO_TYPE_LABEL } from "@/lib/constants";
+import { useDemoState, useNow } from "@/lib/hooks";
 import type { AdminAccount, AdminBusiness, AdminNgo, AdminOverview, ModerationAction } from "@/lib/server/admin";
 import type { ClaimStatus, DonorType, NGO } from "@/lib/types";
 import { cn, formatDateTime, formatMoney, formatNumber, formatQuantity } from "@/lib/utils";
@@ -256,6 +259,26 @@ function Search({ value, onChange, placeholder }: { value: string; onChange: (v:
 /* Overview                                                           */
 /* ------------------------------------------------------------------ */
 
+/** Banner on the admin home linking to open escalations. */
+function EscalationBanner() {
+  const { ready, donations, ngos } = useDemoState();
+  const now = useNow();
+  const cases = useMemo(() => (ready ? deriveCases(donations, ngos, now) : []), [ready, donations, ngos, now]);
+  if (!cases.length) return null;
+  const critical = cases.filter((c) => c.severity === "critical").length;
+  return (
+    <Link
+      href="/admin/escalations"
+      className="mb-5 flex items-center gap-3 rounded-2xl border border-danger/30 bg-danger-soft px-4 py-3 text-sm font-semibold text-danger-ink transition hover:brightness-95"
+    >
+      <Siren className="size-5" aria-hidden />
+      {cases.length} open escalation{cases.length === 1 ? "" : "s"}
+      {critical > 0 && ` · ${critical} critical`}
+      <span className="ml-auto">Open queue →</span>
+    </Link>
+  );
+}
+
 export function AdminHome() {
   const { data, error, reload } = useAdmin();
   if (!data) return <><PageHeader title="Admin overview" description="Everything happening on SharePlate." /><Loading error={error} reload={reload} /></>;
@@ -271,6 +294,7 @@ export function AdminHome() {
         title="Admin overview"
         description="Platform-wide activity across every business, NGO and customer. Figures are meals' worth, from real records in the database."
       />
+      <EscalationBanner />
       {pending > 0 && (
         <Link href="/admin/approvals" className="mb-5 flex items-center gap-3 rounded-2xl border border-warning/40 bg-warning-soft px-4 py-3 text-sm font-semibold text-warning-ink transition hover:brightness-95">
           <ClipboardCheck className="size-5" aria-hidden />

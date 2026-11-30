@@ -10,6 +10,7 @@
  * back gracefully to the in-browser localStorage demo dataset.
  */
 import { z } from "zod";
+import { generatePickupCode } from "../accountability";
 import { STATE_VERSION, STORAGE_KEY } from "../constants";
 import { DEFAULT_PREFERENCES, DEMO_PROFILE, SEED_NGOS, buildSeedDonations } from "../mock-data";
 import { type DemoNotification, deriveNotifications } from "../notifications";
@@ -109,7 +110,7 @@ function seedLocalState(now = Date.now(), backendError?: string): DemoState {
     backendError,
     version: STATE_VERSION,
     seededAt: now,
-    donations: buildSeedDonations(now),
+    donations: withPickupCodes(buildSeedDonations(now)),
     ngos: structuredClone(SEED_NGOS),
     profile: structuredClone(DEMO_PROFILE),
     preferences: structuredClone(DEFAULT_PREFERENCES),
@@ -117,6 +118,15 @@ function seedLocalState(now = Date.now(), backendError?: string): DemoState {
     lastSyncedAt: null,
     liveSyncing: false,
   };
+}
+
+/** Every live claim carries a handover code (older saved data and seed data may lack one). */
+function withPickupCodes(donations: Donation[]): Donation[] {
+  return donations.map((d) =>
+    d.claims.some((c) => !c.pickupCode && (c.status === "offered" || c.status === "accepted"))
+      ? { ...d, claims: d.claims.map((c) => (c.pickupCode || (c.status !== "offered" && c.status !== "accepted") ? c : { ...c, pickupCode: generatePickupCode() })) }
+      : d,
+  );
 }
 
 const shift = (iso: string | undefined, delta: number) =>
@@ -137,7 +147,15 @@ function rebase(target: DemoState, now: number): DemoState {
       safetyDeclaredAt: shift(d.safetyDeclaredAt, delta),
       pricing: d.pricing ? { ...d.pricing, pickupDeadline: shift(d.pricing.pickupDeadline, delta)! } : undefined,
       reservations: d.reservations.map((r) => ({ ...r, createdAt: shift(r.createdAt, delta)!, updatedAt: shift(r.updatedAt, delta)! })),
-      claims: d.claims.map((c) => ({ ...c, createdAt: shift(c.createdAt, delta)!, updatedAt: shift(c.updatedAt, delta)! })),
+      claims: d.claims.map((c) => ({
+        ...c,
+        createdAt: shift(c.createdAt, delta)!,
+        updatedAt: shift(c.updatedAt, delta)!,
+        pickupVerifiedAt: shift(c.pickupVerifiedAt, delta),
+        distributedAt: shift(c.distributedAt, delta),
+      })),
+      safetyReports: d.safetyReports?.map((r) => ({ ...r, createdAt: shift(r.createdAt, delta)! })),
+      caseResolutions: d.caseResolutions?.map((r) => ({ ...r, at: shift(r.at, delta)! })),
       history: d.history.map((h) => ({ ...h, at: shift(h.at, delta)! })),
     })),
   };
@@ -163,7 +181,8 @@ function loadLocal(backendError?: string): DemoState {
       lastSyncedAt: null,
       liveSyncing: false,
     } as DemoState;
-    return rebase(restored, Date.now());
+    const rebased = rebase(restored, Date.now());
+    return { ...rebased, donations: withPickupCodes(rebased.donations) };
   } catch {
     return seedLocalState(Date.now(), backendError);
   }

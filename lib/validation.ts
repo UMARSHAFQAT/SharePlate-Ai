@@ -193,6 +193,26 @@ export const updateClaimPayloadSchema = z.object({
   listingId: z.string().min(1).optional(),
   to: z.enum(["offered", "accepted", "picked_up", "received", "declined", "released"]),
   receivedQuantity: z.number().int().min(0).optional(),
+  /** Required (except for admins) when confirming pickup: the 6-digit handover code. */
+  pickupCode: z.string().max(12).optional(),
+});
+
+export const distributionPayloadSchema = z.object({
+  listingId: z.string().min(1).optional(),
+  mealsServed: z.number().int().min(0).max(100_000),
+  note: z.string().max(500).optional(),
+});
+
+export const safetyReportPayloadSchema = z.object({
+  claimId: z.string().min(1).max(80).optional(),
+  reason: z.enum(["spoiled", "temperature", "allergen", "packaging", "contamination", "other"]),
+  details: z.string().trim().min(5, "Describe the problem in a few words.").max(1000),
+});
+
+export const resolveCasePayloadSchema = z.object({
+  caseId: z.string().min(3).max(120),
+  action: z.enum(["resolved", "dismissed"]),
+  note: z.string().max(500),
 });
 
 export const confirmMatchPayloadSchema = z.object({

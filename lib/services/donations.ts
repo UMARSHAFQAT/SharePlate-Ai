@@ -4,15 +4,19 @@
  * Routes requests to `/api/listings/*` when Supabase is connected, or uses the
  * in-browser demo store when running without `.env.local` credentials.
  */
+import { SAFETY_REASON_LABEL, generatePickupCode, normalizeCode } from "../accountability";
 import { CLAIM_META, MAX_RESERVATION_PER_ORDER, OPEN_CLAIM, canTransitionClaim } from "../constants";
 import { donationOpen, getInventory, isExpired, reservationCode, saleOpen } from "../inventory";
 import { resolveLahoreCoords } from "../locations";
 import type {
+  CaseResolution,
   ClaimStatus,
   CreateDonationInput,
   Donation,
   DonationClaim,
   Reservation,
+  SafetyReason,
+  SafetyReport,
   ServiceResult,
   StatusEvent,
 } from "../types";
@@ -442,7 +446,16 @@ function addClaim(
     };
   }
   const nowIso = new Date().toISOString();
-  const claim: DonationClaim = { id: createId("cl"), ngoId, quantity, status, matchScore: options.score, createdAt: nowIso, updatedAt: nowIso };
+  const claim: DonationClaim = {
+    id: createId("cl"),
+    ngoId,
+    quantity,
+    status,
+    matchScore: options.score,
+    pickupCode: generatePickupCode(),
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
   const { profile } = demoStore.getSnapshot();
   const ev =
     status === "offered"
@@ -489,13 +502,13 @@ export async function updateClaimStatus(
   id: string,
   claimId: string,
   to: ClaimStatus,
-  options: { receivedQuantity?: number } = {},
+  options: { receivedQuantity?: number; pickupCode?: string } = {},
 ): Promise<ServiceResult<Donation>> {
   await demoStore.readyPromise();
   if (demoStore.isRemote()) {
     const res = await apiRequest<Donation>(`/api/claims/${encodeURIComponent(claimId)}`, {
       method: "PATCH",
-      body: JSON.stringify({ listingId: id, to, receivedQuantity: options.receivedQuantity }),
+      body: JSON.stringify({ listingId: id, to, receivedQuantity: options.receivedQuantity, pickupCode: options.pickupCode }),
     });
     if (res.ok) demoStore.replaceDonation(res.data);
     return res;
@@ -511,6 +524,9 @@ export async function updateClaimStatus(
   }
   if (to === "accepted" && d.cancelledAt) return { ok: false, error: "This listing was cancelled." };
   if (to === "accepted" && isExpired(d)) return { ok: false, error: "This batch has passed its safe collection time." };
+  if (to === "picked_up" && (!c.pickupCode || normalizeCode(options.pickupCode ?? "") !== c.pickupCode)) {
+    return { ok: false, error: "That pickup code doesn't match. Ask the business for the 6-digit code shown on their screen." };
+  }
   let receivedQuantity: number | undefined;
   if (to === "received") {
     receivedQuantity = options.receivedQuantity ?? c.quantity;
@@ -524,7 +540,7 @@ export async function updateClaimStatus(
     offered: "",
     accepted: `${name} accepted ${c.quantity}`,
     declined: `${name} declined — ${c.quantity} returned to donation pool`,
-    picked_up: `Pickup confirmed by ${name}`,
+    picked_up: `Pickup verified with handover code by ${name}`,
     received:
       receivedQuantity !== undefined && receivedQuantity < c.quantity
         ? `${name} confirmed receipt of ${receivedQuantity} of ${c.quantity} (${c.quantity - receivedQuantity} short)`
@@ -537,7 +553,15 @@ export async function updateClaimStatus(
     data: save({
       ...d,
       claims: d.claims.map((x) =>
-        x.id === claimId ? { ...x, status: to, receivedQuantity: receivedQuantity ?? x.receivedQuantity, updatedAt: nowIso } : x,
+        x.id === claimId
+          ? {
+              ...x,
+              status: to,
+              receivedQuantity: receivedQuantity ?? x.receivedQuantity,
+              pickupVerifiedAt: to === "picked_up" ? nowIso : x.pickupVerifiedAt,
+              updatedAt: nowIso,
+            }
+          : x,
       ),
       history: [
         ...d.history,
@@ -549,6 +573,136 @@ export async function updateClaimStatus(
           quantity: to === "received" ? receivedQuantity : c.quantity,
           refId: c.id,
         }),
+      ],
+    }),
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* Accountability: distribution, safety reports, escalation cases      */
+/* ------------------------------------------------------------------ */
+
+/** The NGO confirms the received food reached people. */
+export async function confirmDistribution(
+  id: string,
+  claimId: string,
+  input: { mealsServed: number; note?: string },
+): Promise<ServiceResult<Donation>> {
+  await demoStore.readyPromise();
+  if (demoStore.isRemote()) {
+    const res = await apiRequest<Donation>(`/api/claims/${encodeURIComponent(claimId)}/distribution`, {
+      method: "POST",
+      body: JSON.stringify({ listingId: id, ...input }),
+    });
+    if (res.ok) demoStore.replaceDonation(res.data);
+    return res;
+  }
+  await sleep(LATENCY_MS);
+  const d = find(id);
+  const c = d?.claims.find((x) => x.id === claimId);
+  if (!d || !c) return { ok: false, error: "This donation could not be found." };
+  if (c.status !== "received") return { ok: false, error: "Confirm receipt before confirming distribution." };
+  if (c.distributedAt) return { ok: false, error: "Distribution was already confirmed." };
+  if (!Number.isInteger(input.mealsServed) || input.mealsServed < 0 || input.mealsServed > 100_000) {
+    return { ok: false, error: "Meals served must be a whole number." };
+  }
+  const name = ngoNameFor(c.ngoId) ?? "The organization";
+  const nowIso = new Date().toISOString();
+  const note = input.note?.trim().slice(0, 500) || undefined;
+  return {
+    ok: true,
+    data: save({
+      ...d,
+      claims: d.claims.map((x) =>
+        x.id === claimId ? { ...x, distributedMeals: input.mealsServed, distributedAt: nowIso, distributionNote: note, updatedAt: nowIso } : x,
+      ),
+      history: [
+        ...d.history,
+        event({
+          type: "distributed",
+          channel: "donation",
+          note: `${name} served ${input.mealsServed} meals${note ? ` — ${note}` : ""}`,
+          actor: name,
+          quantity: input.mealsServed,
+          refId: c.id,
+        }),
+      ],
+    }),
+  };
+}
+
+/** Anyone involved reports a food-safety problem; it goes straight to the admin queue. */
+export async function reportSafetyIssue(
+  id: string,
+  input: { claimId?: string; reason: SafetyReason; details: string; reporterRole?: string },
+): Promise<ServiceResult<Donation>> {
+  await demoStore.readyPromise();
+  if (demoStore.isRemote()) {
+    const res = await apiRequest<Donation>(`/api/listings/${encodeURIComponent(id)}/safety-reports`, {
+      method: "POST",
+      body: JSON.stringify({ claimId: input.claimId, reason: input.reason, details: input.details }),
+    });
+    if (res.ok) demoStore.replaceDonation(res.data);
+    return res;
+  }
+  await sleep(LATENCY_MS);
+  const d = find(id);
+  if (!d) return { ok: false, error: "This listing could not be found." };
+  if (input.claimId && !d.claims.some((c) => c.id === input.claimId)) return { ok: false, error: "This delivery could not be found." };
+  const { profile } = demoStore.getSnapshot();
+  const report: SafetyReport = {
+    id: createId("sr"),
+    claimId: input.claimId,
+    reason: input.reason,
+    details: input.details.trim().slice(0, 1000),
+    reportedBy: profile.name,
+    reporterRole: input.reporterRole ?? "business",
+    createdAt: new Date().toISOString(),
+  };
+  return {
+    ok: true,
+    data: save({
+      ...d,
+      safetyReports: [...(d.safetyReports ?? []), report],
+      history: [
+        ...d.history,
+        event({ type: "safety_reported", channel: "donation", note: `Safety issue reported: ${SAFETY_REASON_LABEL[report.reason]}`, actor: profile.name, refId: report.id }),
+      ],
+    }),
+  };
+}
+
+/** Admin closes an escalation case with a note. */
+export async function resolveCase(
+  id: string,
+  input: { caseId: string; action: CaseResolution["action"]; note: string },
+): Promise<ServiceResult<Donation>> {
+  await demoStore.readyPromise();
+  if (demoStore.isRemote()) {
+    const res = await apiRequest<Donation>(`/api/listings/${encodeURIComponent(id)}/cases`, { method: "POST", body: JSON.stringify(input) });
+    if (res.ok) demoStore.replaceDonation(res.data);
+    return res;
+  }
+  await sleep(LATENCY_MS);
+  const d = find(id);
+  if (!d) return { ok: false, error: "This listing could not be found." };
+  if ((d.caseResolutions ?? []).some((r) => r.caseId === input.caseId)) return { ok: false, error: "This case is already closed." };
+  const { profile } = demoStore.getSnapshot();
+  const resolution: CaseResolution = {
+    caseId: input.caseId,
+    action: input.action,
+    note: input.note.trim().slice(0, 500),
+    actor: profile.name,
+    at: new Date().toISOString(),
+  };
+  return {
+    ok: true,
+    data: save({
+      ...d,
+      caseResolutions: [...(d.caseResolutions ?? []), resolution],
+      history: [
+        ...d.history,
+        event({ type: "case_resolved", channel: "batch", note: `Case ${input.action}: ${resolution.note || "no note"}`, actor: profile.name, refId: input.caseId }),
       ],
     }),
   };

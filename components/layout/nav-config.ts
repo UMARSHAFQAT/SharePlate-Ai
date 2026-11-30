@@ -16,6 +16,7 @@ import {
   Users,
   Inbox,
   History,
+  Siren,
   type LucideIcon,
 } from "lucide-react";
 
@@ -62,6 +63,7 @@ export const ADMIN_NAV: NavItem[] = [
   { href: "/admin/approvals", label: "Approvals", icon: BadgeCheck },
   { href: "/admin/businesses", label: "Food Businesses", icon: Store },
   { href: "/admin/ngos", label: "NGOs", icon: Building2 },
+  { href: "/admin/escalations", label: "Escalations", icon: Siren },
   { href: "/admin/rescues", label: "All Rescues", icon: Truck },
   { href: "/admin/accounts", label: "Accounts", icon: Users },
 ];

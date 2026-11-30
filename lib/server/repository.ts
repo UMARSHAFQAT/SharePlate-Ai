@@ -7,6 +7,7 @@ import { LAHORE_CENTER, resolveLahoreCoords } from "@/lib/locations";
 import { matchableQuantity, rankCandidates } from "@/lib/matching";
 import { DEFAULT_PREFERENCES, DEMO_PROFILE, SEED_NGOS, buildSeedDonations } from "@/lib/mock-data";
 import type {
+  CaseResolution,
   ClaimStatus,
   CreateDonationInput,
   CreateNgoInput,
@@ -22,6 +23,7 @@ import type {
   QuantityUnit,
   Reservation,
   ReservationStatus,
+  SafetyReason,
   ServiceResult,
   StatusEvent,
   StorageRequirement,
@@ -128,8 +130,34 @@ interface ClaimRow {
   status: ClaimStatus;
   received_quantity: number | null;
   match_score: number | null;
+  /** Columns added by migration 002 (absent until it runs). */
+  pickup_code?: string | null;
+  pickup_verified_at?: Date | string | null;
+  distributed_meals?: number | null;
+  distributed_at?: Date | string | null;
+  distribution_note?: string | null;
   created_at: Date | string;
   updated_at: Date | string;
+}
+
+interface SafetyReportRow {
+  id: string;
+  listing_id: string;
+  claim_id: string | null;
+  reason: SafetyReason;
+  details: string;
+  reported_by: string;
+  reporter_role: string;
+  created_at: Date | string;
+}
+
+interface CaseResolutionRow {
+  listing_id: string;
+  case_id: string;
+  action: CaseResolution["action"];
+  note: string;
+  actor: string;
+  created_at: Date | string;
 }
 
 interface EventRow {
@@ -252,6 +280,11 @@ function mapListing(row: ListingRow, reservations: ReservationRow[], claims: Cla
     status: c.status,
     receivedQuantity: c.received_quantity != null ? Number(c.received_quantity) : undefined,
     matchScore: c.match_score != null ? Number(c.match_score) : undefined,
+    pickupCode: c.pickup_code ?? undefined,
+    pickupVerifiedAt: toIso(c.pickup_verified_at),
+    distributedMeals: c.distributed_meals != null ? Number(c.distributed_meals) : undefined,
+    distributedAt: toIso(c.distributed_at),
+    distributionNote: c.distribution_note ?? undefined,
     createdAt: toIso(c.created_at)!,
     updatedAt: toIso(c.updated_at)!,
   }));
@@ -352,14 +385,19 @@ async function fetchListings(listingId?: string): Promise<Donation[]> {
   const listFilter = listingId ? "where id = $1" : "";
   const params = listingId ? [listingId] : [];
 
-  const [listingsRes, resRes, claimsRes, eventsRes, hiddenOrgs] = await Promise.all([
+  const [listingsRes, resRes, claimsRes, eventsRes, hiddenOrgs, reportRows, resolutionRows] = await Promise.all([
     query<ListingRow>(`select * from public.listings ${listFilter} order by created_at desc`, params),
     query<ReservationRow>(`select * from public.reservations ${filter} order by created_at asc`, params),
     query<ClaimRow>(`select * from public.donation_claims ${filter} order by created_at asc`, params),
     query<EventRow>(`select * from public.listing_events ${filter} order by created_at asc`, params),
     // Listings from businesses that are not approved stay hidden from customers and NGOs.
     query<{ id: string }>("select id from public.organizations where approval_status <> 'approved'"),
+    // Tables from migration 002: tolerate a database that hasn't been migrated yet.
+    optionalRows<SafetyReportRow>(`select * from public.safety_reports ${filter} order by created_at asc`, params),
+    optionalRows<CaseResolutionRow>(`select * from public.case_resolutions ${filter} order by created_at asc`, params),
   ]);
+  const reportsByListing = groupByListing(reportRows);
+  const resolutionsByListing = groupByListing(resolutionRows);
   const hidden = new Set(hiddenOrgs.rows.map((r) => r.id));
 
   const resByListing = groupByListing(resRes.rows);
@@ -374,6 +412,25 @@ async function fetchListings(listingId?: string): Promise<Donation[]> {
     const listing = mapListing(row, resByListing.get(row.id) ?? [], claimsByListing.get(row.id) ?? [], eventsByListing.get(row.id) ?? []);
     // With accounts, "your listing" means listings of the signed-in business.
     if (viewer) listing.ownedByCurrentUser = viewer.role === "business" && row.organization_id === viewer.organizationId;
+    listing.safetyReports = (reportsByListing.get(row.id) ?? []).map((r) => ({
+      id: r.id,
+      claimId: r.claim_id ?? undefined,
+      reason: r.reason,
+      details: r.details,
+      reportedBy: r.reported_by,
+      reporterRole: r.reporter_role,
+      createdAt: toIso(r.created_at)!,
+    }));
+    listing.caseResolutions = (resolutionsByListing.get(row.id) ?? []).map((r) => ({
+      caseId: r.case_id,
+      action: r.action,
+      note: r.note,
+      actor: r.actor,
+      at: toIso(r.created_at)!,
+    }));
+    // The handover code proves the NGO met the business: only the business and admins may see it.
+    const seesCodes = !viewer || viewer.role === "admin" || (viewer.role === "business" && row.organization_id === viewer.organizationId);
+    if (!seesCodes) listing.claims = listing.claims.map((c) => ({ ...c, pickupCode: undefined }));
     // Customers and NGOs never see other people's contact details.
     if (viewer && (viewer.role === "customer" || viewer.role === "ngo")) {
       listing.reservations = listing.reservations.map((r) =>
@@ -382,6 +439,16 @@ async function fetchListings(listingId?: string): Promise<Donation[]> {
     }
     return listing;
   });
+}
+
+/** Reads a table that may not exist yet (migration not applied): returns no rows instead of failing. */
+async function optionalRows<T extends import("pg").QueryResultRow>(text: string, params: unknown[]): Promise<T[]> {
+  try {
+    return (await query<T>(text, params)).rows;
+  } catch (err) {
+    if ((err as { code?: string }).code === "42P01") return []; // undefined_table
+    throw err;
+  }
 }
 
 export async function getListings(): Promise<Donation[]> {
@@ -1187,4 +1254,160 @@ export async function resetDemoDatabase(): Promise<PersistedAppState> {
   });
 
   return getFullState();
+}
+
+/* ------------------------------------------------------------------ */
+/* Accountability: pickup codes, distribution, safety, escalations     */
+/* ------------------------------------------------------------------ */
+
+const NEEDS_MIGRATION = "The database needs the accountability update. Run `npm run db:migrate`, then try again.";
+
+/** Postgres "undefined table / column": migration 002 hasn't been applied. */
+function isMissingSchema(err: unknown) {
+  const code = (err as { code?: string }).code;
+  return code === "42P01" || code === "42703";
+}
+
+/** Simple brute-force guard: 5 wrong codes per claim lock it for 10 minutes (per server instance). */
+const codeFailures = new Map<string, { count: number; until: number }>();
+const MAX_CODE_FAILURES = 5;
+const CODE_LOCK_MS = 10 * 6e4;
+
+export async function verifyPickupCode(claimId: string, code: string | undefined): Promise<ServiceResult<true>> {
+  const lock = codeFailures.get(claimId);
+  if (lock && lock.count >= MAX_CODE_FAILURES && lock.until > Date.now()) {
+    return { ok: false, error: "Too many wrong codes. Try again in 10 minutes or ask an admin for help." };
+  }
+  let stored: string | null | undefined;
+  try {
+    const res = await query<{ pickup_code: string | null }>("select pickup_code from public.donation_claims where id = $1", [claimId]);
+    if (!res.rows[0]) return { ok: false, error: "This claim could not be found." };
+    stored = res.rows[0].pickup_code;
+  } catch (err) {
+    if (isMissingSchema(err)) return { ok: false, error: NEEDS_MIGRATION };
+    throw err;
+  }
+  const given = (code ?? "").replace(/\D/g, "");
+  if (!stored || given !== stored) {
+    const prev = lock && lock.until > Date.now() ? lock.count : 0;
+    codeFailures.set(claimId, { count: prev + 1, until: Date.now() + CODE_LOCK_MS });
+    return { ok: false, error: "That pickup code doesn't match. Ask the business for the 6-digit code shown on their screen." };
+  }
+  codeFailures.delete(claimId);
+  return { ok: true, data: true };
+}
+
+export async function markPickupVerified(claimId: string) {
+  try {
+    await query("update public.donation_claims set pickup_verified_at = now() where id = $1 and status = 'picked_up'", [claimId]);
+  } catch (err) {
+    if (!isMissingSchema(err)) throw err;
+  }
+}
+
+async function listingIdForClaim(claimId: string) {
+  const res = await query<{ listing_id: string }>("select listing_id from public.donation_claims where id = $1", [claimId]);
+  return res.rows[0]?.listing_id;
+}
+
+export async function confirmDistributionById(
+  claimId: string,
+  input: { mealsServed: number; note?: string },
+): Promise<ServiceResult<Donation>> {
+  const listingId = await listingIdForClaim(claimId);
+  if (!listingId) return { ok: false, error: "This claim could not be found." };
+  try {
+    const outcome = await withTransaction(async (client) => {
+      const res = await client.query<{ status: ClaimStatus; distributed_at: Date | null; ngo_name: string | null }>(
+        `select c.status, c.distributed_at, n.name as ngo_name
+           from public.donation_claims c left join public.ngos n on n.id = c.ngo_id
+          where c.id = $1 for update of c`,
+        [claimId],
+      );
+      const row = res.rows[0];
+      if (!row) return "This claim could not be found.";
+      if (row.status !== "received") return "Confirm receipt before confirming distribution.";
+      if (row.distributed_at) return "Distribution was already confirmed.";
+      const note = input.note?.trim().slice(0, 500) || null;
+      const name = row.ngo_name ?? "The organization";
+      await client.query(
+        "update public.donation_claims set distributed_meals = $2, distributed_at = now(), distribution_note = $3, updated_at = now() where id = $1",
+        [claimId, input.mealsServed, note],
+      );
+      await client.query(
+        `insert into public.listing_events (id, listing_id, type, channel, quantity, note, actor, ref_id)
+         values ($1, $2, 'distributed', 'donation', $3, $4, $5, $6)`,
+        [createId("ev"), listingId, input.mealsServed, `${name} served ${input.mealsServed} meals${note ? ` — ${note}` : ""}`, name, claimId],
+      );
+      return null;
+    });
+    if (outcome) return { ok: false, error: outcome };
+  } catch (err) {
+    if (isMissingSchema(err)) return { ok: false, error: NEEDS_MIGRATION };
+    throw err;
+  }
+  const updated = await getListingById(listingId);
+  return updated ? { ok: true, data: updated } : { ok: false, error: "Listing could not be loaded." };
+}
+
+export async function createSafetyReport(
+  listingId: string,
+  input: { claimId?: string; reason: SafetyReason; details: string },
+  viewer: Viewer,
+): Promise<ServiceResult<Donation>> {
+  if (input.claimId) {
+    const owner = await listingIdForClaim(input.claimId);
+    if (owner !== listingId) return { ok: false, error: "This delivery could not be found on this listing." };
+  }
+  const reporter = viewer.role === "ngo" ? (viewer.ngoName ?? viewer.name) : viewer.role === "business" ? (viewer.organizationName ?? viewer.name) : viewer.name;
+  const reportId = createId("sr");
+  try {
+    await withTransaction(async (client) => {
+      await client.query(
+        `insert into public.safety_reports (id, listing_id, claim_id, reason, details, reported_by, reporter_role, reporter_user_id)
+         values ($1, $2, $3, $4, $5, $6, $7, $8)`,
+        [reportId, listingId, input.claimId ?? null, input.reason, input.details.trim().slice(0, 1000), reporter, ROLE_LABEL[viewer.role], viewer.id],
+      );
+      await client.query(
+        `insert into public.listing_events (id, listing_id, type, channel, note, actor, ref_id)
+         values ($1, $2, 'safety_reported', 'donation', $3, $4, $5)`,
+        [createId("ev"), listingId, `Safety issue reported (${input.reason})`, reporter, reportId],
+      );
+    });
+  } catch (err) {
+    if (isMissingSchema(err)) return { ok: false, error: NEEDS_MIGRATION };
+    throw err;
+  }
+  const updated = await getListingById(listingId);
+  return updated ? { ok: true, data: updated } : { ok: false, error: "Listing could not be loaded." };
+}
+
+export async function resolveListingCase(
+  listingId: string,
+  input: { caseId: string; action: CaseResolution["action"]; note: string },
+  viewer: Viewer,
+): Promise<ServiceResult<Donation>> {
+  try {
+    const closed = await withTransaction(async (client) => {
+      const ins = await client.query(
+        `insert into public.case_resolutions (listing_id, case_id, action, note, actor, actor_user_id)
+         values ($1, $2, $3, $4, $5, $6) on conflict (listing_id, case_id) do nothing`,
+        [listingId, input.caseId, input.action, input.note.trim().slice(0, 500), viewer.name, viewer.id],
+      );
+      if (!ins.rowCount) return false;
+      await client.query(
+        `insert into public.listing_events (id, listing_id, type, channel, note, actor, ref_id)
+         values ($1, $2, 'case_resolved', 'batch', $3, $4, $5)`,
+        [createId("ev"), listingId, `Case ${input.action}: ${input.note.trim().slice(0, 200) || "no note"}`, viewer.name, input.caseId],
+      );
+      return true;
+    });
+    if (!closed) return { ok: false, error: "This case is already closed." };
+  } catch (err) {
+    if (isMissingSchema(err)) return { ok: false, error: NEEDS_MIGRATION };
+    if ((err as { code?: string }).code === "23503") return { ok: false, error: "This listing could not be found." };
+    throw err;
+  }
+  const updated = await getListingById(listingId);
+  return updated ? { ok: true, data: updated } : { ok: false, error: "Listing could not be loaded." };
 }

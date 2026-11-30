@@ -1,6 +1,7 @@
 "use client";
 
-import { ArrowRight, Check, HandHeart, Inbox, PackageCheck, RotateCcw, SearchX, Truck, XCircle } from "lucide-react";
+import { ArrowRight, Check, HandHeart, Inbox, PackageCheck, RotateCcw, SearchX, ShieldAlert, Truck, Users, XCircle } from "lucide-react";
+import { ClaimAccountability, DistributionDialog, PickupCodeDialog, SafetyReportDialog } from "@/components/accountability/accountability-parts";
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { MetricCard, MetricSkeletons, PageHeader } from "@/components/dashboard/page-header";
@@ -50,6 +51,7 @@ function ClaimRow({ item }: { item: Item }) {
   const now = useNow();
   const [busy, setBusy] = useState<ClaimStatus | null>(null);
   const [received, setReceived] = useState(String(c.quantity));
+  const [dialog, setDialog] = useState<"pickup" | "distribution" | "safety" | null>(null);
 
   const act = async (to: ClaimStatus) => {
     setBusy(to);
@@ -73,7 +75,7 @@ function ClaimRow({ item }: { item: Item }) {
   const invalidReceived = !/^\d+$/.test(received) || Number(received) > c.quantity;
 
   return (
-    <li className="flex flex-col gap-4 p-4 sm:flex-row sm:items-center sm:p-5">
+    <li className="flex flex-col gap-4 p-4 sm:p-5 xl:flex-row xl:items-center">
       <FoodArt category={d.category} image={d.image} alt="" className="size-16 shrink-0 rounded-2xl" />
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-2">
@@ -90,6 +92,7 @@ function ClaimRow({ item }: { item: Item }) {
           <ExpiryText donation={d} now={now} className="text-xs" />
           {c.status === "received" && c.receivedQuantity !== undefined && <span>Received {formatQuantity(c.receivedQuantity, d.unit)}</span>}
         </p>
+        <ClaimAccountability donation={d} claim={c} now={now} />
       </div>
       <div className="flex shrink-0 flex-wrap items-center gap-2">
         {c.status === "offered" && (
@@ -107,7 +110,7 @@ function ClaimRow({ item }: { item: Item }) {
             <Button size="sm" variant="ghost" onClick={() => act("released")} loading={busy === "released"} disabled={Boolean(busy)}>
               <RotateCcw aria-hidden /> Release
             </Button>
-            <Button size="sm" onClick={() => act("picked_up")} loading={busy === "picked_up"} disabled={Boolean(busy)}>
+            <Button size="sm" onClick={() => setDialog("pickup")} disabled={Boolean(busy)}>
               <Truck aria-hidden /> Confirm pickup
             </Button>
           </>
@@ -131,7 +134,20 @@ function ClaimRow({ item }: { item: Item }) {
             </Button>
           </div>
         )}
+        {c.status === "received" && !c.distributedAt && (
+          <Button size="sm" onClick={() => setDialog("distribution")}>
+            <Users aria-hidden /> Confirm distribution
+          </Button>
+        )}
+        {(c.status === "picked_up" || c.status === "received") && (
+          <Button size="sm" variant="ghost" onClick={() => setDialog("safety")} aria-label={`Report a food-safety problem with ${d.title}`}>
+            <ShieldAlert aria-hidden /> Report issue
+          </Button>
+        )}
       </div>
+      {dialog === "pickup" && <PickupCodeDialog donation={d} claim={c} onClose={() => setDialog(null)} />}
+      {dialog === "distribution" && <DistributionDialog donation={d} claim={c} onClose={() => setDialog(null)} />}
+      {dialog === "safety" && <SafetyReportDialog donation={d} claim={c} reporterRole="NGO" onClose={() => setDialog(null)} />}
     </li>
   );
 }
@@ -158,18 +174,19 @@ export function NgoOverview() {
   const toCollect = items.filter((i) => i.claim.status === "accepted");
   const transit = items.filter((i) => i.claim.status === "picked_up");
   const received = items.filter((i) => i.claim.status === "received");
+  const toDistribute = received.filter((i) => !i.claim.distributedAt);
   const mealsReceived = received.reduce((s, i) => s + toMeals(i.claim.receivedQuantity ?? i.claim.quantity, i.donation.unit), 0);
   const open = donations.filter(
     (d) => donationOpen(d, now) && getInventory(d).donationAvailable > 0 && (!ngo || ngo.acceptedCategories.includes(d.category)) && !d.claims.some((c) => c.ngoId === ngoId && OPEN_CLAIM.includes(c.status)),
   ).length;
-  const action = [...offered, ...toCollect, ...transit];
+  const action = [...offered, ...toCollect, ...transit, ...toDistribute];
 
   return (
     <>
       <PageHeader
         eyebrow={ngo ? <VerificationBadge status={ngo.verification.status} /> : undefined}
         title={ngo ? ngo.name : "NGO Dashboard"}
-        description="Accept offers, collect food on time, and confirm what you received. Everything here is free for your organization."
+        description="Accept offers, collect food on time with the business's pickup code, confirm what you received and how many people you fed. Everything here is free for your organization."
         actions={
           <ButtonLink href="/ngo/donations">
             <HandHeart aria-hidden /> Browse donations
@@ -189,7 +206,7 @@ export function NgoOverview() {
       <Panel className="mt-6">
         <PanelHeader
           title="Needs your action"
-          description="Offers to answer, food to collect, and deliveries to confirm"
+          description="Offers to answer, food to collect, deliveries and distribution to confirm"
           action={
             <Link href="/ngo/offers" className="inline-flex items-center gap-1 text-sm font-semibold text-emerald hover:text-emerald-dark">
               All offers <ArrowRight className="size-4" aria-hidden />
@@ -206,17 +223,28 @@ export function NgoOverview() {
 
 export function NgoOffers() {
   const { items } = useNgoData();
-  const groups: { title: string; desc: string; status: ClaimStatus[]; empty: string }[] = [
-    { title: "Offers awaiting your response", desc: "Businesses offered you these donations", status: ["offered"], empty: "No offers waiting right now." },
-    { title: "To collect", desc: "Confirm pickup when you collect the food", status: ["accepted"], empty: "Nothing to collect right now." },
-    { title: "In transit", desc: "Confirm receipt and the exact quantity received", status: ["picked_up"], empty: "Nothing in transit." },
+  const groups: { title: string; desc: string; match: (c: DonationClaim) => boolean; empty: string }[] = [
+    { title: "Offers awaiting your response", desc: "Businesses offered you these donations", match: (c) => c.status === "offered", empty: "No offers waiting right now." },
+    {
+      title: "To collect",
+      desc: "At pickup, enter the 6-digit code the business shows you",
+      match: (c) => c.status === "accepted",
+      empty: "Nothing to collect right now.",
+    },
+    { title: "In transit", desc: "Confirm receipt and the exact quantity received", match: (c) => c.status === "picked_up", empty: "Nothing in transit." },
+    {
+      title: "Confirm distribution",
+      desc: "Tell donors how many meals reached people",
+      match: (c) => c.status === "received" && !c.distributedAt,
+      empty: "Every received donation has a confirmed distribution.",
+    },
   ];
   return (
     <>
-      <PageHeader title="Offers & Pickups" description="Your organization's live donation pipeline, from offer to confirmed receipt." />
+      <PageHeader title="Offers & Pickups" description="Your organization's live donation pipeline: offer, verified pickup, receipt and distribution." />
       <div className="space-y-6">
         {groups.map((g) => {
-          const list = items.filter((i) => g.status.includes(i.claim.status));
+          const list = items.filter((i) => g.match(i.claim));
           return (
             <Panel key={g.title}>
               <PanelHeader title={`${g.title} (${list.length})`} description={g.desc} />
@@ -338,6 +366,7 @@ export function NgoHistory() {
                   <th className="px-3 py-3 font-semibold">Status</th>
                   <th className="px-3 py-3 text-right font-semibold">Claimed</th>
                   <th className="px-3 py-3 text-right font-semibold">Received</th>
+                  <th className="px-3 py-3 text-right font-semibold">Meals served</th>
                   <th className="px-5 py-3 text-right font-semibold">Updated</th>
                 </tr>
               </thead>
@@ -354,6 +383,17 @@ export function NgoHistory() {
                       {c.status === "received" ? formatQuantity(c.receivedQuantity ?? c.quantity, d.unit) : "—"}
                       {c.status === "received" && c.receivedQuantity !== undefined && c.receivedQuantity < c.quantity && (
                         <span className="ml-1 text-xs font-medium text-warning-ink">({c.quantity - c.receivedQuantity} short)</span>
+                      )}
+                    </td>
+                    <td className="px-3 py-3 text-right tabular">
+                      {c.distributedAt ? (
+                        <span className="font-semibold text-emerald">{formatNumber(c.distributedMeals ?? 0)}</span>
+                      ) : c.status === "received" ? (
+                        <Link href="/ngo/offers" className="text-xs font-semibold text-warning-ink hover:underline">
+                          Confirm
+                        </Link>
+                      ) : (
+                        "—"
                       )}
                     </td>
                     <td className="px-5 py-3 text-right text-muted">{formatDateTime(c.updatedAt)}</td>

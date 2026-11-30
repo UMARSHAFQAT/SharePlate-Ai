@@ -13,6 +13,7 @@ import {
   PackageCheck,
   Rocket,
   RotateCcw,
+  ShieldAlert,
   ShieldQuestion,
   ShoppingBag,
   Split,
@@ -20,6 +21,7 @@ import {
   TimerOff,
   Truck,
   TriangleAlert,
+  Users,
   XCircle,
   type LucideIcon,
 } from "lucide-react";
@@ -123,6 +125,9 @@ export const ACTIVITY_ICON: Record<ActivityType, LucideIcon> = {
   received: PackageCheck,
   released: RotateCcw,
   cancelled: Ban,
+  distributed: Users,
+  safety_reported: ShieldAlert,
+  case_resolved: BadgeCheck,
 };
 
 export function UrgencyBadge({ urgency, className }: { urgency: UrgencyLevel; className?: string }) {
