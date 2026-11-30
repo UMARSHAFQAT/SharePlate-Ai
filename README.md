@@ -12,6 +12,11 @@
 ![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-4-38BDF8?logo=tailwindcss&logoColor=white)
 ![Supabase](https://img.shields.io/badge/Supabase-Postgres-3ECF8E?logo=supabase&logoColor=white)
 ![Status](https://img.shields.io/badge/status-hackathon_prototype-FF8A1F)
+[![Live demo](https://img.shields.io/badge/Live_demo-share--plate--ai.vercel.app-000000?logo=vercel)](https://share-plate-ai.vercel.app/)
+
+### 🌐 [Try it live → share-plate-ai.vercel.app](https://share-plate-ai.vercel.app/)
+
+Sign in with a ready-made account (password `SharePlate@2026`): **Restaurant** `restaurant@shareplate.pk` · **NGO** `ngo@shareplate.pk` · **Customer** `customer@shareplate.pk` · **Admin** `admin@shareplate.pk`
 
 </div>
 
@@ -255,7 +260,7 @@ The deterministic scoring engine (`lib/matching.ts`) is the transparent, auditab
 | Backend | Next.js route handlers (REST) |
 | Database & auth | Supabase: Postgres, Auth, Storage, Realtime |
 | AI | Weighted scoring engine + Google Gemini for ranking refinement and explanations |
-| Hosting | Runs locally with Supabase (Vercel-ready, not deployed for this submission) |
+| Hosting | Vercel ([share-plate-ai.vercel.app](https://share-plate-ai.vercel.app/)) + Supabase |
 
 ---
 
@@ -291,6 +296,8 @@ public/food/             Food photography (see CREDITS.md)
 ---
 
 ## 🚀 Getting started
+
+> **Just want to try it?** Open the live demo at **https://share-plate-ai.vercel.app/** and use the ready-made accounts below. No setup needed. The steps below are for running your own copy.
 
 **Requirements:** Node.js 20+, npm, a free [Supabase](https://supabase.com) project (the database and logins), and optionally a free [Gemini API key](https://aistudio.google.com/apikey) for the AI.
 
