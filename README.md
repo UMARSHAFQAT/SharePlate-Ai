@@ -10,7 +10,7 @@
 ![React](https://img.shields.io/badge/React-19-149ECA?logo=react&logoColor=white)
 ![TypeScript](https://img.shields.io/badge/TypeScript-6-3178C6?logo=typescript&logoColor=white)
 ![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-4-38BDF8?logo=tailwindcss&logoColor=white)
-![Supabase](https://img.shields.io/badge/Supabase-planned-3ECF8E?logo=supabase&logoColor=white)
+![Supabase](https://img.shields.io/badge/Supabase-Postgres-3ECF8E?logo=supabase&logoColor=white)
 ![Status](https://img.shields.io/badge/status-hackathon_prototype-FF8A1F)
 
 </div>
@@ -255,7 +255,7 @@ The deterministic scoring engine (`lib/matching.ts`) is the transparent, auditab
 | Backend | Next.js route handlers (REST) |
 | Database & auth | Supabase: Postgres, Auth, Storage, Realtime |
 | AI | Weighted scoring engine + Google Gemini for ranking refinement and explanations |
-| Hosting | Vercel (frontend + API) + Supabase |
+| Hosting | Runs locally with Supabase (Vercel-ready, not deployed for this submission) |
 
 ---
 
@@ -292,37 +292,56 @@ public/food/             Food photography (see CREDITS.md)
 
 ## 🚀 Getting started
 
-**Requirements:** Node.js 20+ and npm.
+**Requirements:** Node.js 20+, npm, a free [Supabase](https://supabase.com) project (the database and logins), and optionally a free [Gemini API key](https://aistudio.google.com/apikey) for the AI.
+
+**1. Install**
 
 ```bash
 git clone https://github.com/UMARSHAFQAT/SharePlate-Ai.git
 cd SharePlate-Ai
 npm install
+```
+
+**2. Configure.** Copy `.env.example` to `.env.local` (never commit it) and fill in:
+
+```env
+DATABASE_URL=postgresql://...   # Supabase → Connect → "Session pooler" URI, with your database password
+GEMINI_API_KEY=...              # optional: without it, matching uses the transparent scoring formula only
+```
+
+**3. Create the database (once).** Creates the tables, sample businesses, NGOs, listings and ready-made accounts:
+
+```bash
+npm run db:setup
+```
+
+**4. Run**
+
+```bash
 npm run dev
 ```
 
-Open **http://localhost:3000**. The demo runs immediately on realistic sample data, with no database or API keys needed.
+Open **http://localhost:3000** → **Sign in**, and click any **ready-made account** (password `SharePlate@2026`):
+
+| Account | Email | Lands on |
+| --- | --- | --- |
+| Restaurant | `restaurant@shareplate.pk` | Business dashboard |
+| Bakery | `bakery@shareplate.pk` | Business dashboard |
+| NGO | `ngo@shareplate.pk` | NGO panel |
+| Customer | `customer@shareplate.pk` | Marketplace |
+| Admin | `admin@shareplate.pk` | Admin panel and escalations |
+
+**Try the full rescue:** Restaurant → *New listing* (Donate) → *Recommend an NGO* → *Find Best Match* (Gemini) → *Send offer* · NGO → *Accept* · Restaurant → batch page shows the 6-digit pickup code · NGO → *Confirm pickup* with the code → *Confirm receipt* → *Confirm distribution* · Admin → *Escalations*.
+
+> Sample listings are created with expiry times relative to when you ran `db:setup`; if they have expired, create a fresh listing.
 
 | Command | What it does |
 | --- | --- |
 | `npm run dev` | Start the development server |
-| `npm run build` | Production build |
-| `npm start` | Run the production build |
-| `npm run lint` | Lint with ESLint |
-| `npm run typecheck` | Type-check with TypeScript |
-
-### Connecting Supabase and the AI
-Copy `.env.example` to `.env.local` (never commit it) and fill in what you have:
-
-```env
-DATABASE_URL=postgresql://...        # Supabase Postgres connection string (server only)
-GEMINI_API_KEY=...                   # https://aistudio.google.com/apikey (server only)
-GEMINI_MODEL=                        # optional, defaults to gemini-3.5-flash-lite (backup: gemini-3.8-flash)
-```
-
-- With `DATABASE_URL` set, run `npm run db:setup` once to create the schema and seed data; the services then use the API routes automatically.
-- With `GEMINI_API_KEY` set, the AI Rescue Coordinator page shows **Live AI** and Gemini refines and explains every match.
-- Both are optional: without them the app runs on browser demo data and the scoring formula. On Vercel, add the same variables under Project → Settings → Environment Variables.
+| `npm run db:setup` | Create the schema, sample data and accounts (fresh database) |
+| `npm run db:migrate` | Apply new migrations only, keeping existing data |
+| `npm run build` / `npm start` | Production build / run it |
+| `npm run lint` / `npm run typecheck` | Lint / type-check |
 
 ---
 
@@ -338,7 +357,7 @@ GEMINI_MODEL=                        # optional, defaults to gemini-3.5-flash-li
 | AI model refinement and explanations | ✅ Gemini (`lib/server/ai-coordinator.ts`), with formula fallback |
 | Payments | ❌ Out of scope: customers pay at pickup |
 
-The current build stores demo data in the browser (`localStorage`). You can reset it anytime from **Settings → Reset demo data**.
+All data (accounts, listings, orders, claims, safety reports) is stored in Supabase Postgres, and every panel updates live as other users act.
 
 ---
 
