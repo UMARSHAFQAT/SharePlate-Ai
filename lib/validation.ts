@@ -135,6 +135,34 @@ export function checkAllocation(
   return null;
 }
 
+/**
+ * Date rules for a listing, enforced on every save (not only in the form):
+ * a valid safe-collection deadline in the future, a customer pickup deadline
+ * before it, and a preparation time in the past.
+ */
+export function checkListingTimes(
+  input: Pick<CreateDonationInput, "mode" | "expiresAt" | "pickupDeadline" | "preparedAt">,
+  now = Date.now(),
+): string | null {
+  const expires = new Date(input.expiresAt).getTime();
+  if (!input.expiresAt || Number.isNaN(expires)) return "Enter a valid safe collection deadline.";
+  // 5 minutes of slack over the form's 15-minute rule, for slow submissions.
+  if (expires <= now + 5 * 6e4) return "The safe collection deadline must be in the future.";
+  if (input.mode !== "donate" && input.pickupDeadline) {
+    const pickup = new Date(input.pickupDeadline).getTime();
+    if (Number.isNaN(pickup)) return "Enter a valid customer pickup deadline.";
+    if (pickup <= now) return "The customer pickup deadline must be in the future.";
+    if (pickup > expires) return "Customers must collect before the safe collection deadline.";
+  }
+  if (input.preparedAt) {
+    const prepared = new Date(input.preparedAt).getTime();
+    if (Number.isNaN(prepared)) return "Enter a valid preparation time.";
+    if (prepared > now + 6e4) return "Preparation time can't be in the future.";
+    if (prepared >= expires) return "The deadline must be after the preparation time.";
+  }
+  return null;
+}
+
 /* ------------------------------------------------------------------ */
 /* API request payload schemas (shared between routes and services)   */
 /* ------------------------------------------------------------------ */

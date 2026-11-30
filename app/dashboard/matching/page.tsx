@@ -1,13 +1,9 @@
 import type { Metadata } from "next";
-import { Suspense } from "react";
 import { MatchingWorkspace } from "@/components/matching/matching-workspace";
 
 export const metadata: Metadata = { title: "AI Rescue Coordinator" };
 
-export default function MatchingPage() {
-  return (
-    <Suspense>
-      <MatchingWorkspace />
-    </Suspense>
-  );
+export default async function MatchingPage({ searchParams }: { searchParams: Promise<{ [key: string]: string | string[] | undefined }> }) {
+  const { donation } = await searchParams;
+  return <MatchingWorkspace requestedId={typeof donation === "string" ? donation : undefined} />;
 }

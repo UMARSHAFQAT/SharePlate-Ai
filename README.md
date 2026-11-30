@@ -317,7 +317,7 @@ Copy `.env.example` to `.env.local` (never commit it) and fill in what you have:
 ```env
 DATABASE_URL=postgresql://...        # Supabase Postgres connection string (server only)
 GEMINI_API_KEY=...                   # https://aistudio.google.com/apikey (server only)
-GEMINI_MODEL=                        # optional, defaults to gemini-2.5-flash
+GEMINI_MODEL=                        # optional, defaults to gemini-3.5-flash-lite (backup: gemini-3.8-flash)
 ```
 
 - With `DATABASE_URL` set, run `npm run db:setup` once to create the schema and seed data; the services then use the API routes automatically.

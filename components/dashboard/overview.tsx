@@ -46,7 +46,7 @@ function businessMetrics(own: Donation[], now: number) {
 }
 
 export function Overview() {
-  const { ready, donations, profile, preferences } = useDemoState();
+  const { ready, donations, profile, preferences, backend } = useDemoState();
   const now = useNow();
   const [scope, setScope] = useState<"all" | "mine">("mine");
 
@@ -76,7 +76,7 @@ export function Overview() {
   return (
     <>
       <PageHeader
-        eyebrow={<DemoBadge label="Demo workspace · sample data" />}
+        eyebrow={backend === "demo" ? <DemoBadge label="Demo workspace · sample data" /> : undefined}
         title={ready ? `${greeting(new Date(now).getHours())}, ${firstName}` : "Welcome back"}
         description={
           ready

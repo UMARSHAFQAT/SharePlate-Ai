@@ -40,7 +40,10 @@ export async function withSupabase(handler: () => Promise<NextResponse>): Promis
   try {
     return await handler();
   } catch (err) {
-    const message = err instanceof Error ? err.message : "Unexpected server error.";
+    console.error("[api] unexpected error:", err);
+    // Never show raw database errors to users in production; keep them in the server log.
+    const message =
+      process.env.NODE_ENV === "production" ? "Something went wrong on our side. Please try again." : err instanceof Error ? err.message : "Unexpected server error.";
     return apiError(message, 500);
   }
 }

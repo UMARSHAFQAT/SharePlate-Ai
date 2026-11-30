@@ -154,8 +154,8 @@ export function DonationDetail({ id }: { id: string }) {
 
   return (
     <>
-      <Link href={donation.ownedByCurrentUser ? "/dashboard/my-donations" : "/dashboard/donations"} className="mb-4 inline-flex items-center gap-1.5 text-sm font-medium text-muted hover:text-ink">
-        <ArrowLeft className="size-4" aria-hidden /> {donation.ownedByCurrentUser ? "Back to listings" : "Back to NGO donations"}
+      <Link href={donation.ownedByCurrentUser ? "/dashboard/my-donations" : "/dashboard"} className="mb-4 inline-flex items-center gap-1.5 text-sm font-medium text-muted hover:text-ink">
+        <ArrowLeft className="size-4" aria-hidden /> {donation.ownedByCurrentUser ? "Back to listings" : "Back to dashboard"}
       </Link>
 
       <div className="mb-6 flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">

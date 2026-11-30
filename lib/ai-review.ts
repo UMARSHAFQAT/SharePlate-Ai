@@ -20,6 +20,8 @@ export const aiMatchRequestSchema = z.object({
     storage: z.string().max(80),
     urgency: z.string().max(20),
     minutesToExpiry: z.number(),
+    /** Human wording of the time left, e.g. "about 2 hours 25 minutes". */
+    timeToExpiry: z.string().max(60).optional(),
     quantityLabel: z.string().max(60),
     pickupArea: z.string().max(120),
     donorName: z.string().max(120),
@@ -59,6 +61,16 @@ export interface AiMatchReview {
   ranking: { ngoId: string; rationale: string }[];
 }
 
+/** "about 2 hours 25 minutes" / "45 minutes": what the AI should say instead of "145 minutes". */
+function humanDuration(minutes: number) {
+  if (minutes <= 0) return "already expired";
+  if (minutes < 60) return `${minutes} minutes`;
+  const h = Math.floor(minutes / 60);
+  const m = Math.round((minutes % 60) / 5) * 5;
+  const hours = `${h} hour${h === 1 ? "" : "s"}`;
+  return m === 0 || m === 60 ? `about ${m === 60 ? h + 1 : h} hour${(m === 60 ? h + 1 : h) === 1 ? "" : "s"}` : `about ${hours} ${m} minutes`;
+}
+
 /** Builds the compact, privacy-light payload the AI route needs (no contact details). */
 export function buildAiMatchRequest(donation: Donation, result: MatchResult, now = Date.now()): AiMatchRequest {
   return {
@@ -69,6 +81,7 @@ export function buildAiMatchRequest(donation: Donation, result: MatchResult, now
       storage: STORAGE_META[donation.storage].label,
       urgency: getUrgency(donation.expiresAt, now),
       minutesToExpiry: Math.round((new Date(donation.expiresAt).getTime() - now) / 6e4),
+      timeToExpiry: humanDuration(Math.round((new Date(donation.expiresAt).getTime() - now) / 6e4)),
       quantityLabel: formatQuantity(result.quantity, donation.unit),
       pickupArea: donation.pickup.area,
       donorName: donation.donor.name,

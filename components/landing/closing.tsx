@@ -23,7 +23,7 @@ export function FinalCta() {
             <ButtonLink href="/shop" size="lg" variant="coral">
               <ShoppingBag aria-hidden /> Shop deals
             </ButtonLink>
-            <ButtonLink href="/dashboard/donations" size="lg" variant="secondary" className="border-forest/15">
+            <ButtonLink href="/ngo/donations" size="lg" variant="secondary" className="border-forest/15">
               <HandHeart aria-hidden /> Get food for your NGO
             </ButtonLink>
           </div>
@@ -48,7 +48,7 @@ const FOOTER_LINKS = [
     links: [
       { href: "/dashboard/donations/new", label: "List surplus food" },
       { href: "/shop", label: "Shop surplus deals" },
-      { href: "/dashboard/donations", label: "NGO donations" },
+      { href: "/ngo/donations", label: "NGO donations" },
       { href: "/dashboard/ngos", label: "NGO directory" },
       { href: "/signin", label: "Sign in" },
     ],

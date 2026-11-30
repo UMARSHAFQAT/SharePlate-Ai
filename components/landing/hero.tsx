@@ -103,7 +103,7 @@ export function Hero() {
             <ButtonLink href="/shop" size="lg" variant="coral" className="hover:-translate-y-0.5 hover:shadow-lift">
               <ShoppingBag aria-hidden /> Shop deals
             </ButtonLink>
-            <ButtonLink href="/dashboard/donations" size="lg" variant="secondary" className="border-forest/15 hover:-translate-y-0.5">
+            <ButtonLink href="/ngo/donations" size="lg" variant="secondary" className="border-forest/15 hover:-translate-y-0.5">
               <HandHeart aria-hidden /> I&apos;m an NGO
             </ButtonLink>
           </Rise>

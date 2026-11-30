@@ -39,7 +39,9 @@ type SortKey = "deadline" | "discount" | "price" | "available";
 
 export function Marketplace({ audience = "preview" }: { audience?: "preview" | "customer" }) {
   const customer = audience === "customer";
-  const { ready, donations } = useDemoState();
+  const { ready, donations, backend } = useDemoState();
+  // With real accounts only customers can order; businesses see a read-only preview.
+  const canOrder = customer || backend === "demo";
   const now = useNow();
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState<FoodCategory | "all">("all");
@@ -199,7 +201,7 @@ export function Marketplace({ audience = "preview" }: { audience?: "preview" | "
       ) : (
         <div className="stagger grid gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
           {items.map((d) => (
-            <MarketCard key={d.id} donation={d} now={now} onOpen={() => setViewing(d.id)} onReserve={() => setReserving(d.id)} />
+            <MarketCard key={d.id} donation={d} now={now} onOpen={() => setViewing(d.id)} onReserve={canOrder ? () => setReserving(d.id) : undefined} />
           ))}
         </div>
       )}
@@ -210,10 +212,14 @@ export function Marketplace({ audience = "preview" }: { audience?: "preview" | "
           now={now}
           showBusinessLink={!customer}
           onClose={() => setViewing(null)}
-          onReserve={() => {
-            setViewing(null);
-            setReserving(viewed.id);
-          }}
+          onReserve={
+            canOrder
+              ? () => {
+                  setViewing(null);
+                  setReserving(viewed.id);
+                }
+              : undefined
+          }
         />
       )}
       {reserved && <ReserveDialog key={reserved.id} donation={reserved} open onClose={() => setReserving(null)} />}
@@ -221,7 +227,7 @@ export function Marketplace({ audience = "preview" }: { audience?: "preview" | "
   );
 }
 
-function MarketCard({ donation: d, now, onOpen, onReserve }: { donation: Donation; now: number; onOpen: () => void; onReserve: () => void }) {
+function MarketCard({ donation: d, now, onOpen, onReserve }: { donation: Donation; now: number; onOpen: () => void; onReserve?: () => void }) {
   const inv = getInventory(d);
   const availability = availabilityOf(d, now);
   const open = availability === "available" || availability === "few_left";
@@ -268,8 +274,8 @@ function MarketCard({ donation: d, now, onOpen, onReserve }: { donation: Donatio
           </p>
         )}
         <div className="relative z-10 mt-4 flex gap-2 border-t border-line pt-4">
-          <Button size="sm" className="flex-1" onClick={onReserve} disabled={!open}>
-            <ShoppingBag aria-hidden /> {open ? "Order & pick up now" : AVAILABILITY[availability].label}
+          <Button size="sm" className="flex-1" onClick={onReserve} disabled={!open || !onReserve} title={onReserve ? undefined : "Customers order from their own account"}>
+            <ShoppingBag aria-hidden /> {!open ? AVAILABILITY[availability].label : onReserve ? "Order & pick up now" : "Customer preview"}
           </Button>
         </div>
       </div>
@@ -287,7 +293,7 @@ function ItemDialog({
   donation: Donation;
   now: number;
   onClose: () => void;
-  onReserve: () => void;
+  onReserve?: () => void;
   showBusinessLink?: boolean;
 }) {
   const inv = getInventory(d);
@@ -312,9 +318,11 @@ function ItemDialog({
           <Button variant="secondary" onClick={onClose}>
             Close
           </Button>
-          <Button onClick={onReserve} disabled={!open}>
-            <ShoppingBag aria-hidden /> Order & pick up now
-          </Button>
+          {onReserve && (
+            <Button onClick={onReserve} disabled={!open}>
+              <ShoppingBag aria-hidden /> Order & pick up now
+            </Button>
+          )}
         </>
       }
     >

@@ -43,7 +43,7 @@ const WAYS: { icon: LucideIcon; title: string; line: string; example: string; bg
     example: "40 meals → Lahore Harvest Pantry",
     bg: "bg-emerald",
     ring: "text-white/15",
-    href: "/dashboard/donations",
+    href: "/ngo/donations",
     cta: "Browse NGO donations",
     photo: "/food/volunteers.jpg",
     iconColor: "text-emerald",
@@ -201,7 +201,7 @@ export function Audiences() {
           icon={HandHeart}
           title="NGOs & charities"
           points={["Only see food set aside for charity", "Always free — accept what you can use", "Confirm pickup and quantity received"]}
-          cta={{ href: "/dashboard/donations", label: "Browse NGO donations" }}
+          cta={{ href: "/ngo/donations", label: "Browse NGO donations" }}
           className="bg-coral text-white lg:rounded-bl-[96px]"
           dark
         />

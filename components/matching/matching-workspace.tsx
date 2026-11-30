@@ -22,7 +22,7 @@ import {
   XCircle,
 } from "lucide-react";
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { PageHeader } from "@/components/dashboard/page-header";
 import { QuantityStepper } from "@/components/donations/claim-dialog";
@@ -49,9 +49,13 @@ const SCAN_STEPS = ["Isolating the donation portion of the batch", "Checking foo
 
 type Phase = "idle" | "loading" | "results" | "offered" | "confirmed";
 
-export function MatchingWorkspace() {
+/**
+ * `requestedId` comes from the page's ?donation= search param, read on the
+ * server. (A client-side useSearchParams inside <Suspense> left this page stuck
+ * on its loading skeleton after a fresh sign-in.)
+ */
+export function MatchingWorkspace({ requestedId }: { requestedId?: string }) {
   const { ready, donations } = useDemoState();
-  const params = useSearchParams();
   const now = useNow();
 
   const candidates = useMemo(
@@ -61,7 +65,7 @@ export function MatchingWorkspace() {
         .sort((a, b) => new Date(a.expiresAt).getTime() - new Date(b.expiresAt).getTime()),
     [donations, now],
   );
-  const requested = params.get("donation");
+  const requested = requestedId ?? null;
   const requestedDonation = requested ? donations.find((d) => d.id === requested) : undefined;
   const initialId = requestedDonation && candidates.some((c) => c.id === requested) ? requested! : candidates[0]?.id;
 
@@ -149,7 +153,9 @@ function Workspace({ donations, initialId, requested, now }: { donations: Donati
   const [responding, setResponding] = useState<"accepted" | "declined" | null>(null);
   const [declinedName, setDeclinedName] = useState<string | null>(null);
 
-  const allDonations = useDemoState().donations;
+  const { donations: allDonations, backend } = useDemoState();
+  /** With real accounts only the NGO can answer an offer, from its own panel. */
+  const liveAccounts = backend === "supabase";
   const donation = donations.find((d) => d.id === donationId) ?? allDonations.find((d) => d.id === donationId) ?? donations[0];
   const urgency = getUrgency(donation.expiresAt, now);
   const weights = weightsFor(urgency);
@@ -222,7 +228,28 @@ function Workspace({ donations, initialId, requested, now }: { donations: Donati
     });
   };
 
-  /** Demo: respond on the NGO's behalf. */
+  // Live mode: follow the NGO's answer as it arrives through live sync.
+  const liveOfferStatus = offer
+    ? allDonations.find((d) => d.id === donation.id)?.claims.find((c) => c.id === offer.id)?.status
+    : undefined;
+  useEffect(() => {
+    if (phase !== "offered" || !offer || !selected || !liveOfferStatus || liveOfferStatus === "offered") return;
+    const live = allDonations.find((d) => d.id === donation.id);
+    /* eslint-disable react-hooks/set-state-in-effect -- reacting to the NGO's answer from live sync */
+    if (live) setConfirmedDonation(live);
+    if (liveOfferStatus === "declined") {
+      setDeclinedName(selected.ngo.name);
+      setOffer(null);
+      setPhase("results");
+      toast({ title: "Offer declined", description: `${selected.ngo.name} declined. ${formatQuantity(offer.quantity, donation.unit)} returned to the donation pool.`, variant: "info" });
+    } else if (liveOfferStatus !== "released") {
+      setPhase("confirmed");
+      toast({ title: "Offer accepted", description: `${selected.ngo.name} will collect ${formatQuantity(offer.quantity, donation.unit)} free of charge.`, variant: "success" });
+    }
+    /* eslint-enable react-hooks/set-state-in-effect */
+  }, [liveOfferStatus, phase, offer, selected, allDonations, donation.id, donation.unit, toast]);
+
+  /** Demo mode only: respond on the NGO's behalf. */
   const respond = async (to: "accepted" | "declined") => {
     if (!offer || !selected) return;
     setResponding(to);
@@ -553,9 +580,12 @@ function Workspace({ donations, initialId, requested, now }: { donations: Donati
                   Offer sent — waiting for {selected.ngo.name} to respond
                 </p>
                 <p className="mt-0.5 text-sm text-muted">
-                  {formatQuantity(offer.quantity, donation.unit)} are held for them. In the demo you can respond on their behalf here, from NGO Donations, or on the batch page.
+                  {liveAccounts
+                    ? `${formatQuantity(offer.quantity, donation.unit)} are held for them. They accept or decline from their NGO panel; this page updates as soon as they do.`
+                    : `${formatQuantity(offer.quantity, donation.unit)} are held for them. In the demo you can respond on their behalf here, from NGO Donations, or on the batch page.`}
                 </p>
               </div>
+              {!liveAccounts && (
               <div className="flex gap-2">
                 <Button variant="secondary" onClick={() => respond("declined")} loading={responding === "declined"} disabled={responding !== null}>
                   NGO declines
@@ -564,6 +594,7 @@ function Workspace({ donations, initialId, requested, now }: { donations: Donati
                   NGO accepts
                 </Button>
               </div>
+              )}
             </Panel>
           </motion.div>
         )}

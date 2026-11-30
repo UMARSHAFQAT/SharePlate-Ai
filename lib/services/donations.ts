@@ -21,7 +21,7 @@ import type {
   StatusEvent,
 } from "../types";
 import { createId, formatQuantity, sleep } from "../utils";
-import { checkAllocation } from "../validation";
+import { checkAllocation, checkListingTimes } from "../validation";
 import { demoStore } from "./demo-store";
 import { apiRequest } from "./http";
 
@@ -93,7 +93,7 @@ export async function createDonation(input: CreateDonationInput): Promise<Servic
   }
 
   await sleep(LATENCY_MS + 250);
-  const problem = checkAllocation(input);
+  const problem = checkAllocation(input) ?? checkListingTimes(input);
   if (problem) return { ok: false, error: problem };
   if (input.donationQuantity > 0 && !input.safetyDeclared && !input.draft) {
     return { ok: false, error: "Confirm the food handling and safety declaration before donating." };
@@ -170,6 +170,9 @@ export async function publishDraft(id: string): Promise<ServiceResult<Donation>>
   if (!d) return { ok: false, error: "This listing could not be found." };
   if (!d.draft) return { ok: false, error: "This listing is already published." };
   if (isExpired(d)) return { ok: false, error: "This draft has passed its safe collection time. Create a new listing instead." };
+  if (d.donationQuantity > 0 && !d.safetyDeclaredAt) {
+    return { ok: false, error: "Edit the draft and confirm the food handling and safety declaration before publishing a donation." };
+  }
   const problem = checkAllocation({ ...d, originalPrice: d.pricing?.originalPrice, discountedPrice: d.pricing?.discountedPrice });
   if (problem) return { ok: false, error: problem };
   const { profile } = demoStore.getSnapshot();
@@ -201,7 +204,7 @@ export async function updateDraft(id: string, input: CreateDonationInput): Promi
   if (d.cancelledAt) return { ok: false, error: "Cancelled listings cannot be edited." };
   if (!d.draft) return { ok: false, error: "Only draft listings can be edited." };
 
-  const problem = checkAllocation(input);
+  const problem = checkAllocation(input) ?? checkListingTimes(input);
   if (problem) return { ok: false, error: problem };
   if (input.donationQuantity > 0 && !input.safetyDeclared && !input.draft) {
     return { ok: false, error: "Confirm the food handling and safety declaration before publishing." };
